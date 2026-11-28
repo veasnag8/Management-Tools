@@ -269,7 +269,7 @@ def _merge_transcription_passes(
     recovery_pass: List[Dict[str, Any]],
     max_duplicate_gap_ms: int = 1800
 ) -> List[Dict[str, Any]]:
-    """Add recovered lines while filtering likely duplicate recognitions."""
+    """Add recovered lines without collapsing short replies into longer lines."""
     merged = list(first_pass or [])
     for candidate in recovery_pass or []:
         candidate_text = re.sub(r"[^\w\u1780-\u17ff]", "", str(candidate.get("chinese", "")).lower())
@@ -285,12 +285,20 @@ def _merge_transcription_passes(
                 int(candidate.get("end_ms", 0)) - int(candidate.get("start_ms", 0)),
                 int(existing.get("end_ms", 0)) - int(existing.get("start_ms", 0))
             ))
-            similar = (candidate_text in existing_text or existing_text in candidate_text
-                       or SequenceMatcher(None, candidate_text, existing_text).ratio() >= 0.72)
-            same_utterance_timing = start_gap <= max_duplicate_gap_ms or (
-                start_gap <= 2800 and overlap / min_duration >= 0.75
+            overlap_ratio = overlap / min_duration
+            exact_text = candidate_text == existing_text
+            # Substring matching used to discard one-word replies such as "yes" or
+            # a name whenever they appeared inside a longer nearby sentence.
+            # Only use fuzzy matching for substantial lines and tight timing matches.
+            substantial_text = min(len(candidate_text), len(existing_text)) >= 8
+            fuzzy_match = substantial_text and SequenceMatcher(
+                None, candidate_text, existing_text
+            ).ratio() >= 0.90
+            same_utterance_timing = (
+                (exact_text and (start_gap <= max_duplicate_gap_ms or overlap_ratio >= 0.50))
+                or (fuzzy_match and (start_gap <= 700 or overlap_ratio >= 0.75))
             )
-            if similar and same_utterance_timing:
+            if same_utterance_timing:
                 duplicate = True
                 break
         if not duplicate:
@@ -305,7 +313,7 @@ def transcribe_video(
     """
     High-Performance Speech Transcription.
     All videos receive a primary transcript and a full-audio omission review.
-    Longer videos use overlapping 90s chunks in parallel to protect speech at chunk boundaries.
+    Videos over 45s use overlapping 45s chunks in parallel for better line recall and timing.
     """
     if not os.path.exists(video_path):
         raise FileNotFoundError(f"Video file not found: {video_path}")
@@ -326,10 +334,10 @@ def transcribe_video(
         if not ok:
             raise RuntimeError("Failed to extract audio from video using FFmpeg.")
 
-        CHUNK_LEN = 90  # 90 seconds per slice
+        CHUNK_LEN = 45  # Shorter windows improve recall on rapid dialogue.
 
         # Short audio uses two transcription passes so the second can catch audible omissions.
-        if total_dur_sec <= 120:
+        if total_dur_sec <= CHUNK_LEN:
             results = _transcribe_single_audio_file(full_mp3_path, pool, model_name, offset_ms=0)
             recovered = _transcribe_single_audio_file(
                 full_mp3_path, pool, model_name, offset_ms=0, known_lines=results
@@ -339,7 +347,7 @@ def transcribe_video(
                 item["index"] = idx
             return results
 
-        # Long audio (> 120s) -> slice into 90s windows with 2s overlap between windows.
+        # Long audio -> slice into 45s windows with 2s overlap between windows.
         chunks_meta = []
         core_start_sec = 0.0
         c_idx = 0
@@ -351,7 +359,7 @@ def transcribe_video(
             core_start_sec += CHUNK_LEN
             c_idx += 1
 
-        sys.stderr.write(f"[Transcribe] Processing {len(chunks_meta)} audio chunks concurrently across key pool...\n")
+        sys.stderr.write(f"[Transcribe] Processing {len(chunks_meta)} overlapping 45s audio chunks in two passes...\n")
 
         def process_chunk(meta):
             idx, start_s, dur_s = meta

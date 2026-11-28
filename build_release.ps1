@@ -124,7 +124,7 @@ try {
     $manifest.patch_sha256 = $patchHash
     $manifest.patch_size_bytes = $patchSize
     $manifest.sha256 = $installerHash
-    $manifest.release_notes = "Version ${appVersion}: Fixes the Save Update loading state so the button stays enabled, red, and spinning without showing the pale disabled style. Re-entry is blocked while saving/building the preview."
+    $manifest.release_notes = "Version ${appVersion}: Prevents dialogue audio and timeline rows from overlapping by preserving complete lines and shifting later lines in conversation order. Improves transcription recovery so short replies are not discarded as duplicates."
     $manifestJson = $manifest | ConvertTo-Json -Depth 10
     [System.IO.File]::WriteAllText($manifestPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
 

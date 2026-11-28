@@ -7428,13 +7428,46 @@ del ""%~f0""
 	{
 		_lastDialogueAudioEndMs = 0;
 		if (vm?.DialogueLines == null || vm.DialogueLines.Count == 0) return 0;
+		List<DialogueLine> orderedLines = vm.DialogueLines
+			.Where(item => item != null)
+			.OrderBy(item => item.StartMs)
+			.ThenBy(item => item.Index)
+			.ToList();
+		Dictionary<DialogueLine, int> audioDurations = await Task.Run(() => orderedLines.ToDictionary(
+			item => item,
+			item => !string.IsNullOrWhiteSpace(item.AudioFilePath) && File.Exists(item.AudioFilePath)
+				? GetAudioFileDurationMs(item.AudioFilePath)
+				: 0));
+		// Make each dialogue window long enough for its complete generated voice,
+		// then push later overlapping lines forward in conversation order. This
+		// keeps every utterance intact instead of cutting audio to fit old timings.
+		int timingAdjustedCount = 0;
+		int scheduledEndMs = 0;
+		foreach (DialogueLine line in orderedLines)
+		{
+			int originalStartMs = Math.Max(0, line.StartMs);
+			int originalEndMs = Math.Max(originalStartMs + 1, line.EndMs);
+			int requiredDurationMs = originalEndMs - originalStartMs;
+			requiredDurationMs = Math.Max(requiredDurationMs, audioDurations.GetValueOrDefault(line, 0));
+			int adjustedStartMs = Math.Max(originalStartMs, scheduledEndMs);
+			int adjustedEndMs = adjustedStartMs + Math.Max(1, requiredDurationMs);
+			if (adjustedStartMs != line.StartMs || adjustedEndMs != line.EndMs)
+			{
+				line.StartMs = adjustedStartMs;
+				line.EndMs = adjustedEndMs;
+				line.StartTime = FormatDialogueTime(adjustedStartMs);
+				line.EndTime = FormatDialogueTime(adjustedEndMs);
+				timingAdjustedCount++;
+			}
+			scheduledEndMs = adjustedEndMs + 50;
+		}
 		return await Task.Run(() =>
 		{
 			int fixedCount = 0;
 			int latestAudioEndMs = 0;
 			try
 			{
-				List<DialogueLine> lines = vm.DialogueLines.OrderBy(x => x.Index).ToList();
+				List<DialogueLine> lines = vm.DialogueLines.OrderBy(x => x.StartMs).ThenBy(x => x.Index).ToList();
 				for (int i = 0; i < lines.Count; i++)
 				{
 					DialogueLine cur = lines[i];
@@ -7444,7 +7477,7 @@ del ""%~f0""
 					int maxDur = (next != null) ? (next.StartMs - cur.StartMs - 150) : (cur.EndMs - cur.StartMs + 500);
 					if (maxDur < 500) maxDur = 500;
 
-					int actualDur = GetAudioFileDurationMs(cur.AudioFilePath);
+					int actualDur = audioDurations.GetValueOrDefault(cur, 0);
 					latestAudioEndMs = Math.Max(latestAudioEndMs, cur.StartMs + actualDur);
 					if (actualDur > maxDur)
 					{
@@ -7469,7 +7502,7 @@ del ""%~f0""
 			{
 				Log("AutoFixAllDialogueOverlapsAsync error: " + ex.Message);
 			}
-			return fixedCount;
+			return timingAdjustedCount + fixedCount;
 		});
 	}
 
