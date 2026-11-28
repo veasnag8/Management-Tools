@@ -1,13 +1,13 @@
 {
     "product":  "SNA_DUBBER",
     "has_update":  true,
-    "latest_version":  "2.3.0",
-    "download_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.0/ToolDubber-Setup-v2.3.0.exe",
-    "patch_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.0/ToolDubber-Patch-v2.3.0.zip",
-    "patch_sha256":  "dc1e53ee7b8fb54a4a5c7b6a6b54d228cf046423c8e3d5b415bd857d5947611f",
-    "patch_size_bytes":  1808923,
+    "latest_version":  "2.3.1",
+    "download_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.1/ToolDubber-Setup-v2.3.1.exe",
+    "patch_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.1/ToolDubber-Patch-v2.3.1.zip",
+    "patch_sha256":  "6cfb92c821865d27c867d315aa629d152d2c1d4faa87a476108a21312b521307",
+    "patch_size_bytes":  1808957,
     "min_patch_version":  "2.0.0",
-    "release_notes":  "Version 2.3.0: Adds a single-line AI rewrite button that uses neighboring dialogue and timestamps as context; improves dialogue transcription with a second completeness pass, clearer quiet speech, and overlapping long-video chunks; and changes dubbing edits to wait for Save Update, which saves and rebuilds the preview with an in-button spinner. Removes the Fix Overlaps, engine/settings/license, and visual filters/theme header controls.",
-    "sha256":  "8f9c847ef87ba28657f6433a4e194b097d2159b3f84349d066dee02164ead50f",
+    "release_notes":  "Version 2.3.1: Fixes the Save Update loading state so the button stays enabled, red, and spinning without showing the pale disabled style. Re-entry is blocked while saving/building the preview.",
+    "sha256":  "99ce569d4be64c8a72a799c76e43be29926749ebbdd40af9357ea50eaaff3e51",
     "mandatory":  false
 }

@@ -345,6 +345,7 @@ public static class Hook
 	private static volatile bool _cancelRequested = false;
 
 	private static Button _btnPreviewRef = null;
+	private static bool _isSaveUpdateRunning = false;
 
 	private static Button _btnTimelinePreviewRef = null;
 
@@ -8047,7 +8048,9 @@ del ""%~f0""
 	private static void SetSaveUpdateButtonLoading(Button button)
 	{
 		if (button == null) return;
-		button.IsEnabled = false;
+		// Keep the control enabled so WPF does not replace its red loading style
+		// with the system's pale disabled-button appearance. Clicks are guarded separately.
+		button.IsEnabled = true;
 		button.Background = new SolidColorBrush(Color.FromRgb(185, 28, 28));
 		button.BorderBrush = new SolidColorBrush(Color.FromRgb(248, 113, 113));
 		if (FindVisualChild((DependencyObject)button, (TextBlock icon) => icon.Tag as string == "SaveUpdateSpinnerIcon")?.RenderTransform is RotateTransform rotation)
@@ -8118,8 +8121,9 @@ del ""%~f0""
 			_btnPreviewRef = btnPreview;
 			btnPreview.Click += async (object s, RoutedEventArgs e) =>
 			{
-				if (vm != null && btnPreview.IsEnabled)
+				if (vm != null && !_isSaveUpdateRunning)
 				{
+					_isSaveUpdateRunning = true;
 					RefreshDialogueOverlapHighlights(window, vm);
 					SetSaveUpdateButtonLoading(btnPreview);
 					try
@@ -8131,6 +8135,7 @@ del ""%~f0""
 						RefreshDialogueOverlapHighlights(window, vm);
 						UpdateNextOverlapButton(vm);
 						SetSaveUpdateButtonIdle(btnPreview);
+						_isSaveUpdateRunning = false;
 					}
 				}
 			};
@@ -10647,6 +10652,7 @@ del ""%~f0""
 
 		btn.MouseEnter += (s, e) =>
 		{
+			if (ReferenceEquals(btn, _btnPreviewRef) && _isSaveUpdateRunning) return;
 			if (!_isWhiteTheme)
 			{
 				if (hoverBorder != null) btn.BorderBrush = hoverBorder;
@@ -10657,6 +10663,7 @@ del ""%~f0""
 		};
 		btn.MouseLeave += (s, e) =>
 		{
+			if (ReferenceEquals(btn, _btnPreviewRef) && _isSaveUpdateRunning) return;
 			if (!_isWhiteTheme)
 			{
 				btn.BorderBrush = normalBorder;
@@ -10668,6 +10675,7 @@ del ""%~f0""
 	private static void ApplyButtonModernStyle(Button btn)
 	{
 		if (btn == null || btn.Visibility == Visibility.Collapsed) return;
+		if (ReferenceEquals(btn, _btnPreviewRef) && _isSaveUpdateRunning) return;
 		btn.Cursor = Cursors.Hand;
 
 		List<TextBlock> labels = FindAllVisualChildren<TextBlock>((DependencyObject)(object)btn).ToList();
