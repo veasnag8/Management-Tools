@@ -122,33 +122,44 @@ def get_audio_duration_ms(file_path: str) -> int:
 
 def auto_fit_duration(file_path: str, max_duration_ms: int) -> bool:
     """
-    Prevents dialogue audio overlap (កុំអោយនិយាយជាន់សំឡេងគ្នា).
-    If audio duration exceeds max_duration_ms, applies gentle atempo
-    so the spoken sentence finishes cleanly before the next sentence begins.
-    NEVER hard-trims or slices sentences in half!
+    Speeds up only dialogue that exceeds its available time; never trims speech.
     """
-    if not os.path.exists(file_path) or max_duration_ms <= 400:
+    if not os.path.exists(file_path) or max_duration_ms <= 0:
         return False
     actual_ms = get_audio_duration_ms(file_path)
-    if actual_ms <= max_duration_ms + 250:
+    if actual_ms <= max_duration_ms:
         return True
 
-    tempo = actual_ms / float(max_duration_ms)
-    clamped_tempo = min(1.15, max(1.04, tempo))
+    tempo = (actual_ms / float(max_duration_ms)) * 1.02
+    tempo_filters = []
+    while tempo > 2.0:
+        tempo_filters.append("atempo=2.0")
+        tempo /= 2.0
+    tempo_filters.append(f"atempo={tempo:.3f}")
     temp_fitted = file_path + ".fit.mp3"
     try:
+        if os.path.exists(temp_fitted):
+            os.remove(temp_fitted)
         cmd = [
             "ffmpeg", "-y", "-i", file_path,
-            "-filter:a", f"atempo={clamped_tempo:.3f}",
+            "-filter:a", ",".join(tempo_filters),
             "-c:a", "libmp3lame", "-b:a", "192k",
             temp_fitted
         ]
         res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
         if res.returncode == 0 and os.path.exists(temp_fitted) and os.path.getsize(temp_fitted) > 0:
-            os.replace(temp_fitted, file_path)
-            return True
+            fitted_ms = get_audio_duration_ms(temp_fitted)
+            if 0 < fitted_ms <= max_duration_ms + 50:
+                os.replace(temp_fitted, file_path)
+                return True
     except Exception as e:
         sys.stderr.write(f"auto_fit_duration error: {e}\n")
+    finally:
+        if os.path.exists(temp_fitted):
+            try:
+                os.remove(temp_fitted)
+            except OSError as cleanup_error:
+                sys.stderr.write(f"auto_fit_duration cleanup error: {cleanup_error}\n")
     return False
 
 def synthesize_sentence(
@@ -270,7 +281,7 @@ def synthesize_batch(
         if idx + 1 < len(dialogue_lines):
             next_start = int(dialogue_lines[idx+1].get("start_ms", 0) or 0)
             if next_start > start_ms:
-                max_dur = max(500, next_start - start_ms - 100)
+                max_dur = max(1, next_start - start_ms - 100)
         if max_dur == 0 and end_ms > start_ms:
             max_dur = end_ms - start_ms + 800
 

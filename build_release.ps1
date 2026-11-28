@@ -124,7 +124,7 @@ try {
     $manifest.patch_sha256 = $patchHash
     $manifest.patch_size_bytes = $patchSize
     $manifest.sha256 = $installerHash
-    $manifest.release_notes = "Version ${appVersion}: Prevents dialogue audio and timeline rows from overlapping by preserving complete lines and shifting later lines in conversation order. Improves transcription recovery so short replies are not discarded as duplicates."
+    $manifest.release_notes = "Version ${appVersion}: Speeds up only dialogue audio that exceeds the available time before the next line, keeps normal-speed speech unchanged, preserves complete sentences without moving their original start times, and restores the Save Update button's original color when processing finishes."
     $manifestJson = $manifest | ConvertTo-Json -Depth 10
     [System.IO.File]::WriteAllText($manifestPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
 

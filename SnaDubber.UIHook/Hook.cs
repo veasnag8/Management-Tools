@@ -7368,7 +7368,7 @@ del ""%~f0""
 	{
 		try
 		{
-			if (string.IsNullOrWhiteSpace(audioPath) || !File.Exists(audioPath) || maxAllowedMs <= 400) return false;
+			if (string.IsNullOrWhiteSpace(audioPath) || !File.Exists(audioPath) || maxAllowedMs <= 0) return false;
 
 			// Always fit from the original generated sentence so repeated previews never
 			// compound the speed change or make the voice progressively faster.
@@ -7379,7 +7379,7 @@ del ""%~f0""
 			int currentMs = GetAudioFileDurationMs(audioPath);
 			if (naturalMs <= maxAllowedMs)
 			{
-				if (Math.Abs(currentMs - naturalMs) > 80)
+				if (Math.Abs(currentMs - naturalMs) > 20)
 				{
 					File.Copy(naturalPath, audioPath, true);
 					return true;
@@ -7389,14 +7389,20 @@ del ""%~f0""
 
 			string ffmpeg = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Tools", "ffmpeg.exe");
 			if (!File.Exists(ffmpeg)) ffmpeg = "ffmpeg";
-			double tempo = (double)naturalMs / maxAllowedMs;
-			// Gentle pitch-preserving tempo adjustment, capped at 25%; never truncate speech.
-			double clampedTempo = Math.Min(1.25, Math.Max(1.03, tempo));
+			double tempo = ((double)naturalMs / maxAllowedMs) * 1.02;
+			List<string> tempoFilters = new List<string>();
+			while (tempo > 2.0)
+			{
+				tempoFilters.Add("atempo=2.0");
+				tempo /= 2.0;
+			}
+			tempoFilters.Add($"atempo={tempo.ToString("0.###", CultureInfo.InvariantCulture)}");
 			string tempFitted = audioPath + ".fit.mp3";
+			if (File.Exists(tempFitted)) File.Delete(tempFitted);
 			ProcessStartInfo psi = new ProcessStartInfo
 			{
 				FileName = ffmpeg,
-				Arguments = $"-y -i \"{naturalPath}\" -filter:a \"atempo={clampedTempo.ToString("0.###", CultureInfo.InvariantCulture)}\" -c:a libmp3lame -b:a 192k \"{tempFitted}\"",
+				Arguments = $"-y -i \"{naturalPath}\" -filter:a \"{string.Join(",", tempoFilters)}\" -c:a libmp3lame -b:a 192k \"{tempFitted}\"",
 				UseShellExecute = false,
 				CreateNoWindow = true,
 				RedirectStandardError = true
@@ -7408,7 +7414,7 @@ del ""%~f0""
 				if (p.ExitCode == 0 && File.Exists(tempFitted) && new FileInfo(tempFitted).Length > 0)
 				{
 					int fittedMs = GetAudioFileDurationMs(tempFitted);
-					if (fittedMs > 0 && fittedMs < naturalMs)
+					if (fittedMs > 0 && fittedMs <= maxAllowedMs + 50)
 					{
 						File.Copy(tempFitted, audioPath, true);
 						try { File.Delete(tempFitted); } catch { }
@@ -7416,6 +7422,7 @@ del ""%~f0""
 					}
 				}
 			}
+			try { if (File.Exists(tempFitted)) File.Delete(tempFitted); } catch { }
 		}
 		catch (Exception ex)
 		{
@@ -7433,34 +7440,6 @@ del ""%~f0""
 			.OrderBy(item => item.StartMs)
 			.ThenBy(item => item.Index)
 			.ToList();
-		Dictionary<DialogueLine, int> audioDurations = await Task.Run(() => orderedLines.ToDictionary(
-			item => item,
-			item => !string.IsNullOrWhiteSpace(item.AudioFilePath) && File.Exists(item.AudioFilePath)
-				? GetAudioFileDurationMs(item.AudioFilePath)
-				: 0));
-		// Make each dialogue window long enough for its complete generated voice,
-		// then push later overlapping lines forward in conversation order. This
-		// keeps every utterance intact instead of cutting audio to fit old timings.
-		int timingAdjustedCount = 0;
-		int scheduledEndMs = 0;
-		foreach (DialogueLine line in orderedLines)
-		{
-			int originalStartMs = Math.Max(0, line.StartMs);
-			int originalEndMs = Math.Max(originalStartMs + 1, line.EndMs);
-			int requiredDurationMs = originalEndMs - originalStartMs;
-			requiredDurationMs = Math.Max(requiredDurationMs, audioDurations.GetValueOrDefault(line, 0));
-			int adjustedStartMs = Math.Max(originalStartMs, scheduledEndMs);
-			int adjustedEndMs = adjustedStartMs + Math.Max(1, requiredDurationMs);
-			if (adjustedStartMs != line.StartMs || adjustedEndMs != line.EndMs)
-			{
-				line.StartMs = adjustedStartMs;
-				line.EndMs = adjustedEndMs;
-				line.StartTime = FormatDialogueTime(adjustedStartMs);
-				line.EndTime = FormatDialogueTime(adjustedEndMs);
-				timingAdjustedCount++;
-			}
-			scheduledEndMs = adjustedEndMs + 50;
-		}
 		return await Task.Run(() =>
 		{
 			int fixedCount = 0;
@@ -7474,23 +7453,15 @@ del ""%~f0""
 					if (string.IsNullOrEmpty(cur.AudioFilePath) || !File.Exists(cur.AudioFilePath)) continue;
 
 					DialogueLine next = lines.Skip(i + 1).FirstOrDefault(x => x.StartMs > cur.StartMs);
-					int maxDur = (next != null) ? (next.StartMs - cur.StartMs - 150) : (cur.EndMs - cur.StartMs + 500);
-					if (maxDur < 500) maxDur = 500;
-
-					int actualDur = audioDurations.GetValueOrDefault(cur, 0);
-					latestAudioEndMs = Math.Max(latestAudioEndMs, cur.StartMs + actualDur);
-					if (actualDur > maxDur)
+					int maxDur = (next != null) ? Math.Max(1, next.StartMs - cur.StartMs - 50) : (cur.EndMs - cur.StartMs + 500);
+					if (maxDur > 0 && AutoFitAudioDuration(cur.AudioFilePath, maxDur))
 					{
-						bool ok = AutoFitAudioDuration(cur.AudioFilePath, maxDur);
-						if (ok)
-						{
-							fixedCount++;
-							int fittedDur = GetAudioFileDurationMs(cur.AudioFilePath);
-							latestAudioEndMs = Math.Max(latestAudioEndMs, cur.StartMs + fittedDur);
-							if (fittedDur > maxDur)
-								Log($"Dialogue line {cur.Index} still exceeds its timing window after the 25% speed limit; kept the complete sentence without trimming.");
-						}
+						fixedCount++;
 					}
+					int fittedDur = GetAudioFileDurationMs(cur.AudioFilePath);
+					latestAudioEndMs = Math.Max(latestAudioEndMs, cur.StartMs + fittedDur);
+					if (fittedDur > maxDur)
+						Log($"Dialogue line {cur.Index} exceeds its available timing window; kept the complete sentence without trimming.");
 				}
 				if (fixedCount > 0)
 				{
@@ -7502,7 +7473,7 @@ del ""%~f0""
 			{
 				Log("AutoFixAllDialogueOverlapsAsync error: " + ex.Message);
 			}
-			return timingAdjustedCount + fixedCount;
+			return fixedCount;
 		});
 	}
 

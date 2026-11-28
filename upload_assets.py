@@ -53,16 +53,12 @@ def get_or_create_release(tag: str, version: str, headers: dict) -> dict:
             "target_commitish": "main",
             "name": f"Tool Dubber v{version}",
             "body": (
-                "Cancelling video export with X now stops its FFmpeg process, "
-                "waits for it to exit, and deletes the incomplete output so a "
-                "later export starts cleanly. Also fixes text-layer layout stack "
-                "overflow that could close the app during translation and fixes "
-                "no-overlap status button styling, "
-                "Srey Mom voice changes by "
-                "regenerating cached audio with the selected voice; highlights "
-                "and navigates overlapping dialogue; allows start/end time "
-                "editing; and removes Gemini Keys buttons. Includes the full "
-                "installer and fast patch for existing installations."
+                "Speeds up only dialogue audio that exceeds the available time "
+                "before the next line, while keeping normal-speed speech unchanged "
+                "and preserving complete sentences without shifting their original "
+                "start times. The Save Update button returns to its original color "
+                "after processing finishes. Includes the full installer and fast "
+                "patch for existing installations."
             ),
             "draft": False,
             "prerelease": False,
