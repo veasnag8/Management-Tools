@@ -9,10 +9,12 @@ NO HARDCODED / FAKE SEGMENTS.
 import os
 import sys
 import json
+import re
 import shutil
 import tempfile
 import subprocess
-from typing import List, Dict, Any
+from difflib import SequenceMatcher
+from typing import List, Dict, Any, Optional
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from translator import GeminiKeyPool, parse_api_keys
 
@@ -74,12 +76,12 @@ def _is_unavailable_model(error: Exception) -> bool:
     return "not found" in text or "not supported" in text or "unsupported" in text or "no longer available" in text
 
 def extract_fast_audio(video_path: str, output_mp3: str) -> bool:
-    """Extracts lightweight 16kHz mono 32k MP3 audio with speech EQ boost in seconds."""
+    """Extracts clear mono speech audio while avoiding clipping quiet and loud dialogue."""
     ffmpeg = get_ffmpeg_path()
     cmd = [
         ffmpeg, "-y", "-i", video_path,
-        "-vn", "-af", "highpass=f=80,lowpass=f=7500,volume=2.2",
-        "-acodec", "libmp3lame", "-ar", "16000", "-ac", "1", "-b:a", "32k",
+        "-vn", "-af", "highpass=f=70,lowpass=f=10000,loudnorm=I=-18:TP=-2:LRA=11",
+        "-acodec", "libmp3lame", "-ar", "24000", "-ac", "1", "-b:a", "64k",
         output_mp3
     ]
     try:
@@ -89,7 +91,7 @@ def extract_fast_audio(video_path: str, output_mp3: str) -> bool:
         sys.stderr.write(f"Fast MP3 extraction error: {e}, attempting simple fallback...\n")
         cmd_fallback = [
             ffmpeg, "-y", "-i", video_path,
-            "-vn", "-acodec", "libmp3lame", "-ar", "16000", "-ac", "1", "-b:a", "32k",
+            "-vn", "-acodec", "libmp3lame", "-ar", "24000", "-ac", "1", "-b:a", "64k",
             output_mp3
         ]
         try:
@@ -102,16 +104,23 @@ def _transcribe_single_audio_file(
     audio_path: str,
     pool: GeminiKeyPool,
     model_name: str = "gemini-3.5-flash-lite",
-    offset_ms: int = 0
+    offset_ms: int = 0,
+    known_lines: Optional[List[Dict[str, Any]]] = None
 ) -> List[Dict[str, Any]]:
-    """Transcribes a single audio chunk (<= 120s) with Gemini Key rotation."""
+    """Transcribes a chunk, or re-listens for audible lines missed in its first pass."""
     if not pool.has_keys():
         return []
 
+    recovery_pass = known_lines is not None
     prompt = (
         "You are an expert movie subtitle and speech transcription engine with multi-speaker diarization. "
-        "Listen to this audio track carefully and transcribe every spoken dialogue sentence with accurate timestamps in milliseconds (ms). "
-        "Transcribe all speech even if whispered, soft, colloquial, rapid, or accompanied by background music or sound effects. "
+        + ("This is a completeness review. Listen again and return ONLY clearly audible spoken dialogue missing from the supplied transcript. "
+           "Keep checking the entire audio, including short replies, quiet words, and speech between longer lines. "
+           "Do not repeat, paraphrase, translate, or merge any supplied line. "
+           if recovery_pass else "Listen to this audio track carefully and transcribe every spoken dialogue sentence with accurate timestamps in milliseconds (ms). ")
+        +
+        "Transcribe every audible utterance, including one-word replies, interjections, names, quiet speech, whispers, rapid colloquial speech, and overlapping speakers. "
+        "Separate distinct speaker turns into separate lines, and include speech under background music or sound effects whenever words are audible. "
         "Distinguish different voices in the conversation and assign consistent speaker labels: 'spk_1', 'spk_2', up to 'spk_8'. "
         "For each dialogue line, determine whether the speaker is male or female based on acoustic vocal tone: "
         "- Set 'gender': 'female' or 'male'. "
@@ -130,10 +139,21 @@ def _transcribe_single_audio_file(
         "]"
         "Rules:"
         "1. start_ms and end_ms must be in milliseconds relative to this audio file (e.g. 1500 for 1.5 seconds, not 1.5)."
-        "2. Accurately transcribe actual spoken speech. Do not invent lines."
+        "2. Accurately transcribe actual spoken speech. Use adjacent audible context to resolve words and speaker turns, but never guess or invent words from plot context; omit speech that cannot be heard."
         "3. If there is no speech or silence, output an empty JSON array []."
         "4. Output ONLY valid JSON array."
     )
+    if recovery_pass:
+        known_for_chunk = []
+        for line in known_lines or []:
+            known_for_chunk.append({
+                "start_ms": max(0, int(line.get("start_ms", 0)) - offset_ms),
+                "end_ms": max(0, int(line.get("end_ms", 0)) - offset_ms),
+                "speaker": line.get("speaker", ""),
+                "chinese": line.get("chinese", "")
+            })
+        prompt += "\nFirst-pass transcript for this same audio (times relative to this audio): " + json.dumps(known_for_chunk, ensure_ascii=False)
+        prompt += "\nReturn [] if every audible line is already represented. Return only genuinely missing speech."
 
     valid_models = [
         "gemini-3.5-flash-lite",
@@ -244,6 +264,39 @@ def _transcribe_single_audio_file(
 
     return []
 
+def _merge_transcription_passes(
+    first_pass: List[Dict[str, Any]],
+    recovery_pass: List[Dict[str, Any]],
+    max_duplicate_gap_ms: int = 1800
+) -> List[Dict[str, Any]]:
+    """Add recovered lines while filtering likely duplicate recognitions."""
+    merged = list(first_pass or [])
+    for candidate in recovery_pass or []:
+        candidate_text = re.sub(r"[^\w\u1780-\u17ff]", "", str(candidate.get("chinese", "")).lower())
+        duplicate = False
+        for existing in merged:
+            existing_text = re.sub(r"[^\w\u1780-\u17ff]", "", str(existing.get("chinese", "")).lower())
+            if not candidate_text or not existing_text:
+                continue
+            start_gap = abs(int(candidate.get("start_ms", 0)) - int(existing.get("start_ms", 0)))
+            overlap = max(0, min(int(candidate.get("end_ms", 0)), int(existing.get("end_ms", 0)))
+                          - max(int(candidate.get("start_ms", 0)), int(existing.get("start_ms", 0))))
+            min_duration = max(1, min(
+                int(candidate.get("end_ms", 0)) - int(candidate.get("start_ms", 0)),
+                int(existing.get("end_ms", 0)) - int(existing.get("start_ms", 0))
+            ))
+            similar = (candidate_text in existing_text or existing_text in candidate_text
+                       or SequenceMatcher(None, candidate_text, existing_text).ratio() >= 0.72)
+            same_utterance_timing = start_gap <= max_duplicate_gap_ms or (
+                start_gap <= 2800 and overlap / min_duration >= 0.75
+            )
+            if similar and same_utterance_timing:
+                duplicate = True
+                break
+        if not duplicate:
+            merged.append(candidate)
+    return sorted(merged, key=lambda item: int(item.get("start_ms", 0)))
+
 def transcribe_video(
     video_path: str,
     api_key_or_keys: Any = "",
@@ -251,8 +304,8 @@ def transcribe_video(
 ) -> List[Dict[str, Any]]:
     """
     High-Performance Speech Transcription.
-    For short videos (<= 120s): processes in a single fast pass.
-    For longer videos (> 120s): slices into 90s chunks and executes in parallel with ThreadPoolExecutor.
+    All videos receive a primary transcript and a full-audio omission review.
+    Longer videos use overlapping 90s chunks in parallel to protect speech at chunk boundaries.
     """
     if not os.path.exists(video_path):
         raise FileNotFoundError(f"Video file not found: {video_path}")
@@ -275,21 +328,27 @@ def transcribe_video(
 
         CHUNK_LEN = 90  # 90 seconds per slice
 
-        # Short audio (<= 120s) -> single pass
+        # Short audio uses two transcription passes so the second can catch audible omissions.
         if total_dur_sec <= 120:
             results = _transcribe_single_audio_file(full_mp3_path, pool, model_name, offset_ms=0)
+            recovered = _transcribe_single_audio_file(
+                full_mp3_path, pool, model_name, offset_ms=0, known_lines=results
+            )
+            results = _merge_transcription_passes(results, recovered)
             for idx, item in enumerate(results, 1):
                 item["index"] = idx
             return results
 
-        # Long audio (> 120s) -> slice and process in parallel
+        # Long audio (> 120s) -> slice into 90s windows with 2s overlap between windows.
         chunks_meta = []
-        cur_sec = 0.0
+        core_start_sec = 0.0
         c_idx = 0
-        while cur_sec < total_dur_sec:
-            slice_dur = min(CHUNK_LEN, total_dur_sec - cur_sec)
-            chunks_meta.append((c_idx, cur_sec, slice_dur))
-            cur_sec += slice_dur
+        while core_start_sec < total_dur_sec:
+            audio_start_sec = max(0.0, core_start_sec - (2.0 if c_idx > 0 else 0.0))
+            audio_end_sec = min(total_dur_sec, core_start_sec + CHUNK_LEN)
+            slice_dur = audio_end_sec - audio_start_sec
+            chunks_meta.append((c_idx, audio_start_sec, slice_dur))
+            core_start_sec += CHUNK_LEN
             c_idx += 1
 
         sys.stderr.write(f"[Transcribe] Processing {len(chunks_meta)} audio chunks concurrently across key pool...\n")
@@ -303,7 +362,12 @@ def transcribe_video(
                     "-i", full_mp3_path, "-c", "copy", chunk_file
                 ]
                 subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-                lines = _transcribe_single_audio_file(chunk_file, pool, model_name, offset_ms=int(start_s * 1000))
+                offset_ms = int(start_s * 1000)
+                lines = _transcribe_single_audio_file(chunk_file, pool, model_name, offset_ms=offset_ms)
+                recovered = _transcribe_single_audio_file(
+                    chunk_file, pool, model_name, offset_ms=offset_ms, known_lines=lines
+                )
+                lines = _merge_transcription_passes(lines, recovered)
                 return (idx, lines)
             finally:
                 if os.path.exists(chunk_file):
@@ -327,6 +391,9 @@ def transcribe_video(
             combined_lines.extend(lines)
 
         combined_lines.sort(key=lambda x: x.get("start_ms", 0))
+        combined_lines = _merge_transcription_passes(
+            [], combined_lines, max_duplicate_gap_ms=900
+        )
         for idx, item in enumerate(combined_lines, 1):
             item["index"] = idx
 

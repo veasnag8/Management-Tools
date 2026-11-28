@@ -21,6 +21,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Rectangle = System.Windows.Shapes.Rectangle;
@@ -163,8 +164,7 @@ public static class Hook
 	private static readonly HashSet<DialogueLine> _voiceProfileWatchedLines = new();
 
 	private static readonly HashSet<ComboBox> _voiceProfileComboBoxes = new();
-
-	private static readonly SemaphoreSlim _voiceSelectionSynthesisLock = new(1, 1);
+	private static readonly HashSet<DialogueLine> _dialogueAiRewriteRunning = new();
 
 	private static bool _isVoiceSpeedControlHooked = false;
 
@@ -180,11 +180,6 @@ public static class Hook
 
 	private static TextBlock _voiceSpeedLabel = null;
 
-	private static DispatcherTimer _voiceSpeedPreviewTimer = null;
-
-	private static readonly SemaphoreSlim _voiceSpeedPreviewLock = new SemaphoreSlim(1, 1);
-
-	private static readonly MediaPlayer _voiceSpeedPreviewPlayer = new MediaPlayer();
 	private static readonly MediaPlayer _previewLiveKhmerPlayer = new MediaPlayer();
 	private static readonly MediaPlayer _previewLiveBgmPlayer = new MediaPlayer();
 	private static int _previewLivePlayingLineIndex = -1;
@@ -208,7 +203,6 @@ public static class Hook
 		catch { return false; }
 	}
 
-	private static int _voiceSpeedPreviewVersion = 0;
 	private static bool _isExportLoadingHooked = false;
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
@@ -530,13 +524,63 @@ public static class Hook
 			{
 				WireAutoUpdateCenterTool(window);
 			}
-			RestoreHeaderEngineControls(window);
+			HideUnwantedHeaderTools(window);
 			TryAttachExistingPreviewVideo(window);
 			WirePreviewAudioSync(window);
 			ApplyModernStudioRedesign(window);
+			HideUnwantedHeaderTools(window);
 		}
 		catch
 		{
+		}
+	}
+
+	private static void HideUnwantedHeaderTools(Window window)
+	{
+		if (window == null) return;
+		try
+		{
+			StackPanel engineControls = FindAllVisualChildren<StackPanel>((DependencyObject)window)
+				.FirstOrDefault(panel => (panel.Tag as string) == "HeaderEngineControls");
+			if (engineControls != null) engineControls.Visibility = Visibility.Collapsed;
+
+			Border onlineBadge = FindAllVisualChildren<Border>((DependencyObject)window)
+				.FirstOrDefault(border => (border.Tag as string) == "HeaderOnlineModeBadge");
+			if (onlineBadge != null) onlineBadge.Visibility = Visibility.Collapsed;
+
+			foreach (Button button in FindAllVisualChildren<Button>((DependencyObject)window))
+			{
+				string tag = button.Tag as string ?? string.Empty;
+				string label = (button.Content as string ?? string.Empty) + " "
+					+ string.Join(" ", FindAllVisualChildren<TextBlock>((DependencyObject)button).Select(text => text.Text ?? string.Empty));
+				string tooltip = button.ToolTip?.ToString() ?? string.Empty;
+				string words = (label + " " + tooltip).ToLowerInvariant();
+				bool unwanted = tag == "AutoFixOverlapsButton"
+					|| tag == "HeaderAiEngineButton"
+					|| tag == "HeaderLicenseSettingsButton"
+					|| words.Contains("visual filters")
+					|| (words.Contains("visual") && words.Contains("filter"))
+					|| words.Contains("theme")
+					|| words.Contains("engine settings")
+					|| (words.Contains("engine") && words.Contains("license"))
+					|| (words.Contains("settings") && words.Contains("license"))
+					|| (words.Contains("settings") && words.Contains("engine"))
+					|| words.Contains("settings");
+				if (!unwanted) continue;
+
+				bool inHeader = tag.StartsWith("Header", StringComparison.Ordinal)
+					|| tag == "AutoFixOverlapsButton";
+				if (!inHeader)
+				{
+					try { inHeader = button.TransformToAncestor(window).Transform(new Point(0, 0)).Y < 180; }
+					catch { }
+				}
+				if (inHeader) button.Visibility = Visibility.Collapsed;
+			}
+		}
+		catch (Exception ex)
+		{
+			Log("HideUnwantedHeaderTools error: " + ex.Message);
 		}
 	}
 
@@ -1115,7 +1159,7 @@ public static class Hook
 			return;
 		}
 		bool wasRunning = false;
-		arc.PropertyChanged += async (object? s, PropertyChangedEventArgs e) =>
+		arc.PropertyChanged += (object? s, PropertyChangedEventArgs e) =>
 		{
 			if (e.PropertyName == "IsRunning")
 			{
@@ -1143,8 +1187,11 @@ public static class Hook
 						}
 						if (quotaChoice == "ffmpeg")
 						{
-							_forceFfmpegOnly = true;
-							await RunFullPipelineAsync(vm, window);
+							_forceFfmpegOnly = false;
+							SetDialogueEditingEnabled(window, vm, true);
+							vm.BusyStatusText = string.Empty;
+							StopProcessingElapsedTimer();
+							vm.ProjectStatusMessage = "Transcription finished. Click Save Update when you are ready to translate, generate voices, and save.";
 							return;
 						}
 						SetDialogueEditingEnabled(window, vm, true);
@@ -1152,17 +1199,12 @@ public static class Hook
 						StopProcessingElapsedTimer();
 						return;
 					}
-					if (vm.DialogueLines != null && vm.DialogueLines.Count > 0 && !_isPipelineRunning)
-					{
-						Log("FFmpeg/transcription finished. Keeping dialogue locked while Gemini performs the natural-language review.");
-						await RunFullPipelineAsync(vm, window);
-					}
-					else
-					{
-						SetDialogueEditingEnabled(window, vm, true);
-						vm.BusyStatusText = string.Empty;
-						StopProcessingElapsedTimer();
-					}
+					SetDialogueEditingEnabled(window, vm, true);
+					vm.BusyStatusText = string.Empty;
+					StopProcessingElapsedTimer();
+					vm.ProjectStatusMessage = (vm.DialogueLines?.Count ?? 0) > 0
+						? "Transcription finished. Review the dialogue, then click Save Update to translate, generate voices, and save."
+						: "Transcription finished without detecting dialogue.";
 				}
 			}
 		};
@@ -2012,7 +2054,7 @@ public static class Hook
 				// This changes synthesized speech only, never MediaElement speed.
 				vm.VoiceSpeed = Math.Pow(4.0, (percent - 50.0) / 50.0);
 				UpdateVoiceSpeedPercentControl(vm.VoiceSpeed);
-				ScheduleVoiceSpeedPreview(vm, window);
+				vm.ProjectStatusMessage = "Voice speed changed. Click Save Update to generate the new audio and preview.";
 			};
 			vm.PropertyChanged += (object? sender, PropertyChangedEventArgs args) =>
 			{
@@ -6147,65 +6189,6 @@ del ""%~f0""
 		}
 	}
 
-	private static void ScheduleVoiceSpeedPreview(MainViewModel vm, Window window)
-	{
-		_voiceSpeedPreviewVersion++;
-		if (_voiceSpeedPreviewTimer == null)
-		{
-			_voiceSpeedPreviewTimer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher)
-			{
-				Interval = TimeSpan.FromMilliseconds(700.0)
-			};
-			_voiceSpeedPreviewTimer.Tick += async (object sender, EventArgs args) =>
-			{
-				_voiceSpeedPreviewTimer.Stop();
-				int version = _voiceSpeedPreviewVersion;
-				DialogueLine line = vm.SelectedDialogueLine;
-				if (line == null || string.IsNullOrWhiteSpace(line.CorrectedKhmer ?? line.DraftKhmer))
-				{
-					return;
-				}
-
-				await _voiceSpeedPreviewLock.WaitAsync();
-				try
-				{
-					if (version != _voiceSpeedPreviewVersion)
-					{
-						return;
-					}
-					vm.ProjectStatusMessage = $"Updating Line #{line.Index} voice speed...";
-					bool ok = await SynthesizeSingleLineSafelyAsync(vm, line);
-					if (!ok || version != _voiceSpeedPreviewVersion || string.IsNullOrEmpty(line.AudioFilePath) || !File.Exists(line.AudioFilePath))
-					{
-						return;
-					}
-
-					MediaElement video = FindVisualChild((DependencyObject)(object)window, (MediaElement item) => item.Name == "PreviewPlayer");
-					if (video != null && vm.IsPlaying)
-					{
-						video.Pause();
-						vm.IsPlaying = false;
-					}
-					_voiceSpeedPreviewPlayer.Stop();
-					_voiceSpeedPreviewPlayer.Open(new Uri(Path.GetFullPath(line.AudioFilePath)));
-					_voiceSpeedPreviewPlayer.Play();
-					vm.ProjectStatusMessage = $"Playing Line #{line.Index} at {vm.VoiceSpeed:0.00}x";
-				}
-				catch (Exception ex)
-				{
-					Log("Live voice speed preview error: " + ex.Message);
-				}
-				finally
-				{
-					_voiceSpeedPreviewLock.Release();
-				}
-			};
-		}
-
-		_voiceSpeedPreviewTimer.Stop();
-		_voiceSpeedPreviewTimer.Start();
-	}
-
 	private static void UpdateVoiceSpeedPercentControl(double speed)
 	{
 		if (_voiceSpeedSlider == null || _voiceSpeedLabel == null)
@@ -6461,8 +6444,7 @@ del ""%~f0""
 											Log("Auto-attached existing preview video asynchronously: " + latest);
 											if (_btnPreviewRef != null)
 											{
-												_btnPreviewRef.Content = "✓ Preview Video Ready";
-												_btnPreviewRef.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
+												SetSaveUpdateButtonIdle(_btnPreviewRef);
 											}
 											if (_btnTimelinePreviewRef != null)
 											{
@@ -6573,28 +6555,7 @@ del ""%~f0""
 									player.IsMuted = true;
 									player.Volume = 0.0;
 
-									// Auto-build preview video asynchronously in background
-									_ = Task.Run(async () =>
-									{
-										try
-										{
-											string pv = await BuildPreviewVideoAsync(vm);
-											if (!string.IsNullOrEmpty(pv) && File.Exists(pv))
-											{
-												((DispatcherObject)window).Dispatcher.Invoke((Action)(() =>
-												{
-													TimeSpan cur = player.Position;
-													bool playing = vm.IsPlaying;
-													player.Source = new Uri(pv);
-													player.Position = cur;
-													player.IsMuted = false;
-													player.Volume = 1.0;
-													if (playing) player.Play();
-												}));
-											}
-										}
-										catch { }
-									});
+									vm.ProjectStatusMessage = "Preview is out of date. Click Save Update to rebuild it with the latest dialogue and voice settings.";
 								}
 							}
 							catch { }
@@ -6925,8 +6886,7 @@ del ""%~f0""
 			_isPipelineRunning = false;
 			if (_btnPreviewRef != null)
 			{
-				_btnPreviewRef.Content = "✓ Preview Video Ready";
-				_btnPreviewRef.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
+				SetSaveUpdateButtonIdle(_btnPreviewRef);
 			}
 			if (_btnTimelinePreviewRef != null)
 			{
@@ -6963,16 +6923,14 @@ del ""%~f0""
 		string videoPath = vm.CurrentProject.VideoPath;
 		if (string.IsNullOrEmpty(videoPath) || !File.Exists(videoPath))
 		{
-			MessageBox.Show("Please load a video first.", "No Video", MessageBoxButton.OK, MessageBoxImage.Asterisk);
+			vm.ProjectStatusMessage = "Load a video before saving the preview update.";
 			return;
 		}
 		_cancelRequested = false;
-		StartProcessingElapsedTimer(vm, window.Dispatcher, restart: true);
-		vm.IsBusy = true;
 		try
 		{
-			SetElapsedProcessingStatus(vm, "Step 1/3: Checking dialogue translation...");
-			await EnsureAllLinesTranslatedAsync(vm);
+			vm.ProjectStatusMessage = "Checking dialogue translation...";
+			await EnsureAllLinesTranslatedAsync(vm, showBusyStatus: false);
 			if (_cancelRequested)
 			{
 				return;
@@ -6991,18 +6949,11 @@ del ""%~f0""
 				}
 				if (linesToSynthesize.Count > 0)
 				{
-					SetElapsedProcessingStatus(vm, $"Step 2/3: Generating Khmer voices (0/{linesToSynthesize.Count})...");
+					vm.ProjectStatusMessage = $"Generating Khmer voices (0/{linesToSynthesize.Count})...";
 					await SynthesizeDialogueLinesConcurrentlyAsync(vm, linesToSynthesize, (line, done, total) =>
 					{
-						SetElapsedProcessingStatus(vm, $"Step 2/3: Generating Khmer voices ({done}/{total}) - Line #{line.Index}...");
+						vm.ProjectStatusMessage = $"Generating Khmer voices ({done}/{total}) - Line #{line.Index}...";
 					});
-					try
-					{
-						await vm.SaveProjectAsync();
-					}
-					catch
-					{
-					}
 				}
 			}
 			if (_cancelRequested)
@@ -7012,9 +6963,11 @@ del ""%~f0""
 			int autoFittedOverlapCount = await AutoFixAllDialogueOverlapsAsync(vm);
 			if (autoFittedOverlapCount > 0)
 			{
-				try { await vm.SaveProjectAsync(); } catch { }
+				vm.ProjectStatusMessage = $"Adjusted {autoFittedOverlapCount} overlapping dialogue lines.";
 			}
-			SetElapsedProcessingStatus(vm, "Step 3/3: Mixing Khmer voices and building preview video...");
+			vm.ProjectStatusMessage = "Saving dialogue changes and updating preview...";
+			await vm.SaveProjectAsync();
+			vm.ProjectStatusMessage = "Mixing Khmer voices and building preview video...";
 			string pv = await BuildPreviewVideoAsync(vm);
 			if (_cancelRequested)
 			{
@@ -7037,8 +6990,7 @@ del ""%~f0""
 				}));
 				if (_btnPreviewRef != null)
 				{
-					_btnPreviewRef.Content = "✓ Preview Video Ready";
-					_btnPreviewRef.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
+					SetSaveUpdateButtonIdle(_btnPreviewRef);
 				}
 				if (_btnTimelinePreviewRef != null)
 				{
@@ -7059,13 +7011,11 @@ del ""%~f0""
 		}
 		finally
 		{
-			StopProcessingElapsedTimer();
-			vm.IsBusy = false;
-			vm.BusyStatusText = string.Empty;
+			// Loading is shown only on the Save Update button; keep the rest of the UI available.
 		}
 	}
 
-	public static async Task EnsureAllLinesTranslatedAsync(MainViewModel vm)
+	public static async Task EnsureAllLinesTranslatedAsync(MainViewModel vm, bool showBusyStatus = true)
 	{
 		if (vm == null || vm.DialogueLines == null || vm.DialogueLines.Count == 0)
 		{
@@ -7085,7 +7035,10 @@ del ""%~f0""
 			return;
 		}
 		Log($"EnsureAllLinesTranslatedAsync: Found {list.Count} lines requiring translation.");
-		SetElapsedProcessingStatus(vm, $"Gemini is checking and polishing {list.Count} Khmer dialogue lines...");
+		if (showBusyStatus)
+			SetElapsedProcessingStatus(vm, $"Gemini is checking and polishing {list.Count} Khmer dialogue lines...");
+		else
+			vm.ProjectStatusMessage = $"Gemini is checking {list.Count} dialogue lines...";
 		try
 		{
 			if (await RunDirectPythonTranslateAsync(list))
@@ -7112,6 +7065,30 @@ del ""%~f0""
 		if (!string.IsNullOrWhiteSpace(line.CorrectedKhmer)) return line.CorrectedKhmer;
 		if (!string.IsNullOrWhiteSpace(line.DraftKhmer)) return line.DraftKhmer;
 		return line.ChineseText ?? string.Empty;
+	}
+
+	private static string BuildDialogueTurnContext(MainViewModel vm, DialogueLine target)
+	{
+		if (vm?.DialogueLines == null || target == null) return "Movie Dialogue Dubbing";
+		List<DialogueLine> ordered = vm.DialogueLines
+			.Where(line => line != null)
+			.OrderBy(line => line.StartMs)
+			.ThenBy(line => line.EndMs)
+			.ToList();
+		int targetIndex = ordered.IndexOf(target);
+		if (targetIndex < 0) return "Movie Dialogue Dubbing";
+
+		string Describe(DialogueLine line) =>
+			$"{FormatEditableDialogueTime(line.StartMs)}-{FormatEditableDialogueTime(line.EndMs)}, {line.Speaker ?? "speaker"}: Chinese=\"{line.ChineseText ?? ""}\"; Khmer=\"{GetDialogueSpeechText(line)}\"";
+
+		List<string> context = new List<string>
+		{
+			"Timestamped conversation context. Use the turns before and after to preserve who is speaking, pronouns, and the logical response. Summarize/rewrite only the target line into concise, complete spoken Khmer, keeping its key plot meaning. Do not translate or combine the surrounding turns.",
+			$"Target: {Describe(target)}"
+		};
+		if (targetIndex > 0) context.Add($"Previous turn: {Describe(ordered[targetIndex - 1])}");
+		if (targetIndex + 1 < ordered.Count) context.Add($"Next turn: {Describe(ordered[targetIndex + 1])}");
+		return string.Join("\n", context);
 	}
 
 	private static bool LineNeedsTranslation(DialogueLine l)
@@ -7149,11 +7126,10 @@ del ""%~f0""
 		return false;
 	}
 
-	private static async Task<bool> RunDirectPythonTranslateAsync(List<DialogueLine> lines)
+	private static async Task<bool> RunDirectPythonTranslateAsync(List<DialogueLine> lines, string movieContext = "Movie Dialogue Dubbing")
 	{
 		try
 		{
-			string fileName = "python";
 			string text = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "engine_main.py");
 			if (!File.Exists(text))
 			{
@@ -7181,16 +7157,17 @@ del ""%~f0""
 				action = "translate",
 				api_key = api_key,
 				api_keys = keys,
-				context = "Movie Dialogue Dubbing",
+				context = string.IsNullOrWhiteSpace(movieContext) ? "Movie Dialogue Dubbing" : movieContext,
 				model_name = "gemini-3.5-flash",
 				dialogue = list
 			});
 			string tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, contents, Encoding.UTF8);
+			(string fileName, string prefixArguments) = ResolvePythonCommand();
 			ProcessStartInfo startInfo = new ProcessStartInfo
 			{
 				FileName = fileName,
-				Arguments = $"\"{text}\" --action translate --payload \"{tempJson}\"",
+				Arguments = $"{prefixArguments}\"{text}\" --action translate --payload \"{tempJson}\"",
 				UseShellExecute = false,
 				CreateNoWindow = true,
 				RedirectStandardOutput = true,
@@ -8027,6 +8004,59 @@ del ""%~f0""
 		return null;
 	}
 
+	private static StackPanel CreateSaveUpdateButtonContent()
+	{
+		StackPanel content = new StackPanel
+		{
+			Orientation = Orientation.Horizontal,
+			HorizontalAlignment = HorizontalAlignment.Center,
+			VerticalAlignment = VerticalAlignment.Center
+		};
+		content.Children.Add(new TextBlock
+		{
+			Tag = "SaveUpdateSpinnerIcon",
+			Text = "⟳",
+			FontSize = 15,
+			Margin = new Thickness(0, 0, 6, 0),
+			VerticalAlignment = VerticalAlignment.Center,
+			RenderTransformOrigin = new Point(0.5, 0.5),
+			RenderTransform = new RotateTransform(0)
+		});
+		content.Children.Add(new TextBlock
+		{
+			Text = "Save Update",
+			FontSize = 11,
+			FontWeight = FontWeights.Bold,
+			VerticalAlignment = VerticalAlignment.Center
+		});
+		return content;
+	}
+
+	private static void SetSaveUpdateButtonIdle(Button button)
+	{
+		if (button == null) return;
+		if (FindVisualChild((DependencyObject)button, (TextBlock icon) => icon.Tag as string == "SaveUpdateSpinnerIcon")?.RenderTransform is RotateTransform rotation)
+			rotation.BeginAnimation(RotateTransform.AngleProperty, null);
+		button.Content = CreateSaveUpdateButtonContent();
+		button.Background = new LinearGradientBrush(Color.FromRgb(2, 132, 199), Color.FromRgb(3, 105, 161), 45);
+		button.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+		button.Foreground = Brushes.White;
+		button.IsEnabled = true;
+	}
+
+	private static void SetSaveUpdateButtonLoading(Button button)
+	{
+		if (button == null) return;
+		button.IsEnabled = false;
+		button.Background = new SolidColorBrush(Color.FromRgb(185, 28, 28));
+		button.BorderBrush = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+		if (FindVisualChild((DependencyObject)button, (TextBlock icon) => icon.Tag as string == "SaveUpdateSpinnerIcon")?.RenderTransform is RotateTransform rotation)
+			rotation.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(700))
+			{
+				RepeatBehavior = RepeatBehavior.Forever
+			});
+	}
+
 	public static bool TryInjectToolbar(Window window)
 	{
 		if (_isToolbarInjected)
@@ -8075,8 +8105,8 @@ del ""%~f0""
 			Button btnPreview = new Button
 			{
 				Tag = "ToolbarPreviewButton",
-				Content = "\ud83c\udfac Update Preview Video",
-				ToolTip = "Fast-mixes video with Khmer dubbing voices and background music so you can preview in the player.",
+				Content = CreateSaveUpdateButtonContent(),
+				ToolTip = "Save dialogue, timing, and voice edits, then rebuild the preview.",
 				Margin = new Thickness(10.0, 0.0, 0.0, 0.0),
 				Padding = new Thickness(12.0, 5.0, 12.0, 5.0),
 				Background = new SolidColorBrush(Color.FromRgb(2, 132, 199)),
@@ -8088,11 +8118,10 @@ del ""%~f0""
 			_btnPreviewRef = btnPreview;
 			btnPreview.Click += async (object s, RoutedEventArgs e) =>
 			{
-				if (vm != null)
+				if (vm != null && btnPreview.IsEnabled)
 				{
 					RefreshDialogueOverlapHighlights(window, vm);
-					btnPreview.IsEnabled = false;
-					btnPreview.Content = "⏳ Updating Video Preview...";
+					SetSaveUpdateButtonLoading(btnPreview);
 					try
 					{
 						await RunUpdatePreviewAndPlayAsync(vm, window);
@@ -8101,7 +8130,7 @@ del ""%~f0""
 					{
 						RefreshDialogueOverlapHighlights(window, vm);
 						UpdateNextOverlapButton(vm);
-						btnPreview.IsEnabled = true;
+						SetSaveUpdateButtonIdle(btnPreview);
 					}
 				}
 			};
@@ -12167,8 +12196,116 @@ del ""%~f0""
 		{
 			if (_dialogueItemsControl.ItemContainerGenerator.ContainerFromItem(line) is not FrameworkElement container) continue;
 			WireDialogueVoiceSelector(container, vm);
+			WireDialogueAiRewriteButton(container, vm);
 			EnsureDialogueTimeEditor(window, vm, container, line, isStart: true);
 			EnsureDialogueTimeEditor(window, vm, container, line, isStart: false);
+		}
+	}
+
+	private static void WireDialogueAiRewriteButton(FrameworkElement container, MainViewModel vm)
+	{
+		try
+		{
+			if (FindVisualChild((DependencyObject)container, (Button button) => button.Tag as string == "DialogueAiRewriteButton") != null)
+				return;
+
+			ComboBox voiceSelector = FindVisualChild((DependencyObject)container, (ComboBox selector) =>
+				TryGetVoiceProfileChoice(GetComboBoxChoiceText(selector), out _));
+			if (voiceSelector?.Parent is not Panel parent) return;
+			int childIndex = parent.Children.IndexOf(voiceSelector);
+			if (childIndex < 0) return;
+
+			TextBlock icon = new TextBlock
+			{
+				Text = "✨",
+				FontSize = 14,
+				HorizontalAlignment = HorizontalAlignment.Center,
+				VerticalAlignment = VerticalAlignment.Center,
+				RenderTransformOrigin = new Point(0.5, 0.5),
+				RenderTransform = new RotateTransform(0)
+			};
+			Button rewriteButton = new Button
+			{
+				Tag = "DialogueAiRewriteButton",
+				DataContext = voiceSelector.DataContext,
+				Content = icon,
+				Width = 30,
+				Height = Math.Max(30, voiceSelector.ActualHeight),
+				MinWidth = 30,
+				Padding = new Thickness(3),
+				Margin = new Thickness(0, 0, 5, 0),
+				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+				Foreground = new SolidColorBrush(Color.FromRgb(196, 181, 253)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(99, 102, 241)),
+				BorderThickness = new Thickness(1),
+				Cursor = Cursors.Hand,
+				ToolTip = "AI: summarize/rewrite only this line using the surrounding dialogue as context"
+			};
+			rewriteButton.Click += async (sender, args) =>
+			{
+				if (sender is not Button button || button.DataContext is not DialogueLine line || vm.IsBusy)
+					return;
+				if (!_dialogueAiRewriteRunning.Add(line)) return;
+
+				button.IsEnabled = false;
+				if (icon.RenderTransform is RotateTransform rotate)
+				{
+					rotate.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromMilliseconds(850))
+					{
+						RepeatBehavior = RepeatBehavior.Forever
+					});
+				}
+				vm.ProjectStatusMessage = $"AI is summarizing line #{line.Index} using the surrounding dialogue...";
+				try
+				{
+					string turnContext = BuildDialogueTurnContext(vm, line);
+					bool translated = await RunDirectPythonTranslateAsync(new List<DialogueLine> { line }, turnContext);
+					string speech = GetDialogueSpeechText(line);
+					if (!translated || string.IsNullOrWhiteSpace(speech) || speech == line.ChineseText)
+					{
+						vm.ProjectStatusMessage = $"AI could not summarize line #{line.Index}. Check Gemini connection and try again.";
+						return;
+					}
+
+					vm.ProjectStatusMessage = $"Line #{line.Index} summarized. Click Save Update to save the edit and rebuild its voice.";
+				}
+				catch (Exception ex)
+				{
+					Log($"AI line rewrite failed for line #{line.Index}: {ex}");
+					vm.ProjectStatusMessage = $"Could not rewrite line #{line.Index}: {ex.Message}";
+				}
+				finally
+				{
+					if (icon.RenderTransform is RotateTransform finishingRotation)
+						finishingRotation.BeginAnimation(RotateTransform.AngleProperty, null);
+					button.IsEnabled = true;
+					_dialogueAiRewriteRunning.Remove(line);
+				}
+			};
+
+			// Replace the selector in-place with a horizontal group so the icon sits beside it.
+			StackPanel voiceGroup = new StackPanel
+			{
+				Orientation = Orientation.Horizontal,
+				Margin = voiceSelector.Margin,
+				HorizontalAlignment = voiceSelector.HorizontalAlignment,
+				VerticalAlignment = voiceSelector.VerticalAlignment,
+				DataContext = voiceSelector.DataContext
+			};
+			voiceSelector.Margin = new Thickness(0);
+			voiceGroup.Children.Add(rewriteButton);
+			voiceGroup.Children.Add(voiceSelector);
+			Grid.SetRow(voiceGroup, Grid.GetRow(voiceSelector));
+			Grid.SetColumn(voiceGroup, Grid.GetColumn(voiceSelector));
+			Grid.SetRowSpan(voiceGroup, Grid.GetRowSpan(voiceSelector));
+			Grid.SetColumnSpan(voiceGroup, Grid.GetColumnSpan(voiceSelector));
+			DockPanel.SetDock(voiceGroup, DockPanel.GetDock(voiceSelector));
+			parent.Children.RemoveAt(childIndex);
+			parent.Children.Insert(childIndex, voiceGroup);
+		}
+		catch (Exception ex)
+		{
+			Log("WireDialogueAiRewriteButton error: " + ex.Message);
 		}
 	}
 
@@ -12183,38 +12320,13 @@ del ""%~f0""
 				if (sender is not ComboBox changedSelector) return;
 				string choice = GetComboBoxChoiceText(changedSelector);
 				if (!TryGetVoiceProfileChoice(choice, out string selectedVoice)) return;
-				changedSelector.Dispatcher.BeginInvoke((Action)(async () =>
+				changedSelector.Dispatcher.BeginInvoke((Action)(() =>
 				{
 					if (changedSelector.DataContext is not DialogueLine line) return;
-					if (!string.Equals(line.VoiceProfile, selectedVoice, StringComparison.OrdinalIgnoreCase))
-						line.VoiceProfile = selectedVoice;
-					else
-						InvalidateDialogueVoiceCache(line);
 					if (vm.IsBusy) return;
-
-					await _voiceSelectionSynthesisLock.WaitAsync();
-					try
-					{
-						vm.ProjectStatusMessage = $"Generating {selectedVoice} voice for line #{line.Index}...";
-						bool succeeded = await SynthesizeSingleLineSafelyAsync(vm, line);
-						if (succeeded)
-						{
-							try { await vm.SaveProjectAsync(); } catch { }
-							vm.ProjectStatusMessage = $"{(selectedVoice == "sreymom" ? "Srey Mom" : "Piset")} voice ready for line #{line.Index}. Click Preview Video Ready to rebuild the preview.";
-						}
-						else
-						{
-							vm.ProjectStatusMessage = $"{(selectedVoice == "sreymom" ? "Srey Mom" : "Piset")} could not generate for line #{line.Index}. Check the connection and try again.";
-						}
-					}
-					catch (Exception ex)
-					{
-						Log($"Voice selector synthesis error for line #{line.Index}: {ex.Message}");
-					}
-					finally
-					{
-						_voiceSelectionSynthesisLock.Release();
-					}
+					line.VoiceProfile = selectedVoice;
+					InvalidateDialogueVoiceCache(line);
+					vm.ProjectStatusMessage = $"Voice changed to {(selectedVoice == "sreymom" ? "Srey Mom" : "Piset")} for line #{line.Index}. Click Save Update to apply it.";
 				}), DispatcherPriority.Background);
 			};
 		}

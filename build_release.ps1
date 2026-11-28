@@ -124,7 +124,7 @@ try {
     $manifest.patch_sha256 = $patchHash
     $manifest.patch_size_bytes = $patchSize
     $manifest.sha256 = $installerHash
-    $manifest.release_notes = "Version ${appVersion}: Cancelling video export with X now stops its FFmpeg process, waits for it to exit, and deletes the incomplete output so a later export starts cleanly. Also fixes text-layer layout stack overflow that could close the app during translation, Srey Mom voice changes, overlap highlighting and navigation, start/end time editing, and removes Gemini Keys buttons."
+    $manifest.release_notes = "Version ${appVersion}: Adds a single-line AI rewrite button that uses neighboring dialogue and timestamps as context; improves dialogue transcription with a second completeness pass, clearer quiet speech, and overlapping long-video chunks; and changes dubbing edits to wait for Save Update, which saves and rebuilds the preview with an in-button spinner. Removes the Fix Overlaps, engine/settings/license, and visual filters/theme header controls."
     $manifestJson = $manifest | ConvertTo-Json -Depth 10
     [System.IO.File]::WriteAllText($manifestPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
 

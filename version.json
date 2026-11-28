@@ -1,13 +1,13 @@
 {
     "product":  "SNA_DUBBER",
     "has_update":  true,
-    "latest_version":  "2.2.11",
-    "download_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.2.11/ToolDubber-Setup-v2.2.11.exe",
-    "patch_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.2.11/ToolDubber-Patch-v2.2.11.zip",
-    "patch_sha256":  "81c83f96273463e625a2f912ceaa5cb51c8873c27b905231cbb9cac069a72656",
-    "patch_size_bytes":  1806624,
+    "latest_version":  "2.3.0",
+    "download_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.0/ToolDubber-Setup-v2.3.0.exe",
+    "patch_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.0/ToolDubber-Patch-v2.3.0.zip",
+    "patch_sha256":  "dc1e53ee7b8fb54a4a5c7b6a6b54d228cf046423c8e3d5b415bd857d5947611f",
+    "patch_size_bytes":  1808923,
     "min_patch_version":  "2.0.0",
-    "release_notes":  "Version 2.2.11: Cancelling video export with X now stops its FFmpeg process, waits for it to exit, and deletes the incomplete output so a later export starts cleanly. Also fixes text-layer layout stack overflow that could close the app during translation, Srey Mom voice changes, overlap highlighting and navigation, start/end time editing, and removes Gemini Keys buttons.",
-    "sha256":  "50ec8e2e389757251435c9a78674646e2b3be006754725a59f4f39bf00fa48fe",
+    "release_notes":  "Version 2.3.0: Adds a single-line AI rewrite button that uses neighboring dialogue and timestamps as context; improves dialogue transcription with a second completeness pass, clearer quiet speech, and overlapping long-video chunks; and changes dubbing edits to wait for Save Update, which saves and rebuilds the preview with an in-button spinner. Removes the Fix Overlaps, engine/settings/license, and visual filters/theme header controls.",
+    "sha256":  "8f9c847ef87ba28657f6433a4e194b097d2159b3f84349d066dee02164ead50f",
     "mandatory":  false
 }
