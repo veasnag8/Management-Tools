@@ -186,6 +186,7 @@ def main():
             pitch = int(payload_data.get("pitch", 0))
             api_keys = payload_data.get("api_keys") or payload_data.get("api_key", "")
             profiles_path = payload_data.get("profiles_path")
+            engine_override = payload_data.get("engine", "")
             res = synthesize_voxcpm_sentence(
                 text=text,
                 output_path=output_path,
@@ -197,6 +198,7 @@ def main():
                 pitch_hz=pitch,
                 api_keys=api_keys,
                 profiles_path=profiles_path,
+                engine_override=engine_override,
             )
             if res.get("success") and payload_data.get("play_preview", True):
                 play_preview_async(output_path, block=bool(payload_data.get("block_playback", False)))

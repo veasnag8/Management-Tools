@@ -190,12 +190,16 @@ def synthesize_sentence(
     if not clean_text:
         return {"success": False, "error": "Empty text"}
 
-    use_voxcpm = (
-        (engine or "").strip().lower() in ("voxcpm", "voxcpm2", "voxcpm-2")
-        or (voice_id or "").strip().lower().startswith("voxcpm:")
+    vid_low = (voice_id or "").strip().lower()
+    eng_low = (engine or "").strip().lower()
+    use_unified_lib = (
+        eng_low in ("mms", "mms-tts-khm", "voxcpm", "voxcpm2", "voxcpm-2")
+        or vid_low.startswith("mms:")
+        or vid_low.startswith("voxcpm:")
+        or vid_low.startswith("voxcpm2:")
         or bool(ref_audio_path)
     )
-    if use_voxcpm:
+    if use_unified_lib:
         from voxcpm_tts import synthesize_voxcpm_sentence
         return synthesize_voxcpm_sentence(
             text=clean_text,
@@ -209,6 +213,7 @@ def synthesize_sentence(
             max_duration_ms=max_duration_ms,
             api_keys=api_keys,
             profiles_path=profiles_path,
+            engine_override=eng_low if eng_low in ("mms", "voxcpm2") else "",
         )
 
     voice_tag = resolve_voice(voice_id)

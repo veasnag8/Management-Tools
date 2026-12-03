@@ -163,17 +163,14 @@ export default function ReleasesPage() {
           onClick={() => {
             const snaProd = products.find((p) => p.product_code === 'SNA_DUBBER');
             if (snaProd) setProductId(snaProd.id);
-            setVersion('2.4.0');
-            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.0/ToolDubber-Setup-v2.4.0.exe');
+            setVersion('2.4.1');
+            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.1/ToolDubber-Setup-v2.4.1.exe');
             setReleaseNotes(
-              '🚀 SNA-Dubber v2.4.0 — VoxCPM 2 Voice Studio & Khmer Phonetic Bridge\n' +
-              '1. 🎙️ VoxCPM 2 Voice Studio: Create/Edit/Delete Character Voice Profiles (voice_profiles.json) & Test Khmer Voice Previews.\n' +
-              '2. 🎭 Character-to-Voice Mapping: Assign VoxCPM 2 or Edge-TTS voices per dialogue row, bulk-assign speakers, and test single lines (▶️) with PITCH & SPEED.\n' +
-              '3. 🔄 Auto Update Center: Startup & manual update check (/api/updates/check), SHA-256 verification, and mandatory force_update support.\n\n' +
-              'កំណែថ្មី v2.4.0:\n' +
-              '- បន្ថែម VoxCPM 2 Studio សម្រាប់បង្កើត និងតេស្តសំឡេងតួអង្គខ្មែរ\n' +
-              '- បន្ថែមប៊ូតុងតេស្តសំឡេងតាមបន្ទាត់នីមួយៗ (▶️) និង Bulk-Assign តួអង្គ\n' +
-              '- ធ្វើឱ្យប្រសើរឡើងនូវ Auto Update Center ជាមួយនឹងការផ្ទៀងផ្ទាត់ SHA-256'
+              '🚀 SNA-Dubber v2.4.1 — Unified Voice Library (facebook/mms-tts-khm + VoxCPM 2)\n' +
+              '1. 🎙️ VoxCPM 2 Studio: 10 built-in MMS Khmer presets (1. Piseth .. 10. Yeay Mao) + custom 11.+ cloned voices with ⏯️ preview & Default Timeline Voice.\n' +
+              '2. 🧬 VoxCPM 2 Clone: Upload 5–10s audio, Test ⏯️ with Gemini 2.5 Flash Khmer Phonetic Bridge, and ➕ Post to List.\n' +
+              '3. 🎭 Timeline & Dialogue Integration: Voice dropdowns, Bulk-Assign, ⏯️ line preview, and Khmer number-to-words normalizer.\n\n' +
+              'កំណែថ្មី v2.4.1៖ បន្ថែមបណ្ណាល័យសំឡេងរួម (MMS Khmer 10 សំឡេង + VoxCPM 2 Clone), ប៊ូតុង ⏯️ តេស្តសំឡេង និងការបម្លែងលេខទៅជាអក្សរខ្មែរ។'
             );
             setMandatory(false);
             setActive(true);
@@ -181,7 +178,7 @@ export default function ReleasesPage() {
           }}
           className="inline-flex items-center space-x-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-purple-500/20 transition-all self-start sm:self-auto"
         >
-          <span>⚡ Publish v2.4.0</span>
+          <span>⚡ Publish v2.4.1</span>
         </button>
 
         <button

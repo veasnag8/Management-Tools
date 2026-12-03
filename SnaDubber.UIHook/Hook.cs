@@ -207,7 +207,7 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
-	public const string APP_VERSION = "2.4.0";
+	public const string APP_VERSION = "2.4.1";
 
 	private static string GetAppVersion()
 	{
@@ -3222,8 +3222,11 @@ public static class Hook
 			int idx = settingsBtn != null ? targetHost.Children.IndexOf(settingsBtn) : targetHost.Children.Count;
 			targetHost.Children.Insert(Math.Min(targetHost.Children.Count, Math.Max(0, idx)), updateBtn);
 
-			// Inject VoxCPM 2 Studio button & Engine Toggle next to Episodes and Auto Update Center
-			foreach (Button oldVoxBtn in targetHost.Children.OfType<Button>().Where(b => (b.Tag as string) == "VoxCpmStudioButton" || (b.Tag as string) == "TtsEngineToggleButton").ToList())
+			// Inject Left Top Button (VoxCPM 2 Studio) & Right Top Button (VoxCPM 2 Clone)
+			foreach (Button oldVoxBtn in targetHost.Children.OfType<Button>().Where(b =>
+				(b.Tag as string) == "VoxCpmStudioButton" ||
+				(b.Tag as string) == "VoxCpmCloneButton" ||
+				(b.Tag as string) == "TtsEngineToggleButton").ToList())
 			{
 				targetHost.Children.Remove(oldVoxBtn);
 			}
@@ -3231,8 +3234,8 @@ public static class Hook
 			Button voxStudioBtn = new Button
 			{
 				Tag = "VoxCpmStudioButton",
-				Content = "🎙️ MMS-TTS Studio",
-				ToolTip = "Khmer TTS Studio (facebook/mms-tts-khm) — Manage character voice profiles & test Khmer previews",
+				Content = "🎙️ VoxCPM 2 Studio",
+				ToolTip = "VoxCPM 2 Studio — Unified Voice Library (facebook/mms-tts-khm + VoxCPM 2) & ⏯️ Preview",
 				Height = 32.0,
 				MinWidth = 142.0,
 				Margin = new Thickness(6.0, 0.0, 4.0, 0.0),
@@ -3252,49 +3255,33 @@ public static class Hook
 				hoverBorder: new SolidColorBrush(Color.FromRgb(216, 180, 254)));
 			voxStudioBtn.Click += (s, e) => ShowVoxCpmStudioDialog(window, vm);
 
-			Button engineToggleBtn = new Button
+			Button voxCloneBtn = new Button
 			{
-				Tag = "TtsEngineToggleButton",
+				Tag = "VoxCpmCloneButton",
+				Content = "🧬 VoxCPM 2 Clone",
+				ToolTip = "VoxCPM 2 Clone — Upload 5–10s reference audio, Test ⏯️ with Gemini Khmer Bridge & Post to List",
 				Height = 32.0,
-				MinWidth = 148.0,
+				MinWidth = 142.0,
 				Margin = new Thickness(4.0, 0.0, 6.0, 0.0),
 				Cursor = Cursors.Hand,
+				Background = new SolidColorBrush(Color.FromRgb(15, 39, 68)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
 				BorderThickness = new Thickness(1.0),
+				Foreground = new SolidColorBrush(Color.FromRgb(186, 230, 253)),
 				FontWeight = FontWeights.Bold,
-				FontSize = 11.0,
+				FontSize = 11.5,
 				Padding = new Thickness(10.0, 4.0, 10.0, 4.0),
 				VerticalAlignment = VerticalAlignment.Center
 			};
-			SetControlCornerRadius(engineToggleBtn, 8);
-			Action refreshEngineToggleUi = () =>
-			{
-				bool isVox = IsVoxCpmEngineSelected();
-				engineToggleBtn.Content = isVox ? "🎙️ MMS-TTS Khmer" : "🌐 Edge-TTS Neural";
-				engineToggleBtn.ToolTip = isVox
-					? "Active TTS Engine: facebook/mms-tts-khm (Click to switch to Edge-TTS Neural)"
-					: "Active TTS Engine: Edge-TTS Neural (Click to switch to facebook/mms-tts-khm)";
-				engineToggleBtn.Background = new SolidColorBrush(isVox ? Color.FromRgb(88, 28, 135) : Color.FromRgb(15, 39, 68));
-				engineToggleBtn.BorderBrush = new SolidColorBrush(isVox ? Color.FromRgb(192, 132, 252) : Color.FromRgb(56, 189, 248));
-				engineToggleBtn.Foreground = new SolidColorBrush(isVox ? Color.FromRgb(243, 232, 255) : Color.FromRgb(186, 230, 253));
-			};
-			refreshEngineToggleUi();
-			engineToggleBtn.Click += (s, e) =>
-			{
-				bool nextMode = !IsVoxCpmEngineSelected();
-				SetTtsEngineMode(nextMode ? "voxcpm" : "edge");
-				refreshEngineToggleUi();
-				RefreshAllDialogueVoiceDropdowns(window, vm);
-				if (vm != null)
-				{
-					vm.ProjectStatusMessage = nextMode
-						? "Switched TTS Engine to facebook/mms-tts-khm."
-						: "Switched TTS Engine to Edge-TTS Neural.";
-				}
-			};
+			SetControlCornerRadius(voxCloneBtn, 8);
+			AttachModernHover(voxCloneBtn,
+				hoverBackground: new SolidColorBrush(Color.FromRgb(2, 132, 199)),
+				hoverBorder: new SolidColorBrush(Color.FromRgb(125, 211, 252)));
+			voxCloneBtn.Click += (s, e) => ShowVoxCpmCloneDialog(window, vm);
 
 			int updateIdx = targetHost.Children.IndexOf(updateBtn);
 			targetHost.Children.Insert(Math.Max(0, updateIdx), voxStudioBtn);
-			targetHost.Children.Insert(Math.Max(0, updateIdx + 1), engineToggleBtn);
+			targetHost.Children.Insert(Math.Max(0, updateIdx + 1), voxCloneBtn);
 
 			foreach (Button oldGeminiButton in targetHost.Children.OfType<Button>().Where(b => (b.Tag as string) == "GeminiKeysPoolButton" ).ToList())
 			{
@@ -3332,19 +3319,64 @@ public static class Hook
 		}
 	}
 
-	private sealed class VoxCpmProfile
+	private sealed class VoiceLibraryEntry
 	{
 		public string id { get; set; } = "";
+		public int index { get; set; }
 		public string name { get; set; } = "";
+		public string gender_age { get; set; } = "";
+		public string role { get; set; } = "";
+		public string engine { get; set; } = "mms";
+		public string model { get; set; } = "facebook/mms-tts-khm";
+		public double pitch { get; set; } = 0.0;
+		public double speed { get; set; } = 1.0;
 		public string ref_audio_path { get; set; } = "";
 		public string ref_transcript { get; set; } = "";
+		public bool builtin { get; set; } = false;
 	}
 
-	private static string GetVoiceProfilesPath()
+	private static readonly object _previewAudioLock = new object();
+	private static System.Media.SoundPlayer _activePreviewPlayer = null;
+	private static string _activePreviewKey = "";
+
+	private static void StopActivePreviewPlayback()
+	{
+		lock (_previewAudioLock)
+		{
+			try { _activePreviewPlayer?.Stop(); } catch { }
+			try { _activePreviewPlayer?.Dispose(); } catch { }
+			_activePreviewPlayer = null;
+			_activePreviewKey = "";
+		}
+	}
+
+	private static bool IsPreviewPlaying(string key)
+	{
+		lock (_previewAudioLock)
+		{
+			return _activePreviewPlayer != null && string.Equals(_activePreviewKey, key, StringComparison.Ordinal);
+		}
+	}
+
+	private static void StartWavPreviewPlayback(string key, string wavPath)
+	{
+		StopActivePreviewPlayback();
+		if (string.IsNullOrWhiteSpace(wavPath) || !File.Exists(wavPath)) return;
+		lock (_previewAudioLock)
+		{
+			_activePreviewPlayer = new System.Media.SoundPlayer(wavPath);
+			_activePreviewKey = key;
+			_activePreviewPlayer.Play();
+		}
+	}
+
+	private static string GetVoiceProfilesPath() => GetVoiceLibraryPath();
+
+	private static string GetVoiceLibraryPath()
 	{
 		string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SNA-Dubber");
 		Directory.CreateDirectory(dir);
-		return Path.Combine(dir, "voice_profiles.json");
+		return Path.Combine(dir, "voice_library.json");
 	}
 
 	private static string GetTtsEngineSettingsPath()
@@ -3365,7 +3397,7 @@ public static class Hook
 				if (doc.RootElement.TryGetProperty("engine", out var eng))
 				{
 					string val = (eng.GetString() ?? "edge").Trim().ToLowerInvariant();
-					return val == "voxcpm" ? "voxcpm" : "edge";
+					return (val == "voxcpm" || val == "voxcpm2" || val == "mms") ? val : "edge";
 				}
 			}
 		}
@@ -3373,52 +3405,106 @@ public static class Hook
 		return "edge";
 	}
 
-	private static bool IsVoxCpmEngineSelected() => GetTtsEngineMode() == "voxcpm";
+	private static bool IsVoxCpmEngineSelected()
+	{
+		string m = GetTtsEngineMode();
+		return m == "voxcpm" || m == "voxcpm2" || m == "mms";
+	}
 
 	private static void SetTtsEngineMode(string mode)
 	{
 		try
 		{
-			string normalized = string.Equals(mode, "voxcpm", StringComparison.OrdinalIgnoreCase) ? "voxcpm" : "edge";
-			File.WriteAllText(GetTtsEngineSettingsPath(), JsonSerializer.Serialize(new { engine = normalized }), Encoding.UTF8);
+			string defaultVoice = GetDefaultTimelineVoice();
+			File.WriteAllText(GetTtsEngineSettingsPath(), JsonSerializer.Serialize(new { engine = mode, default_voice = defaultVoice }), Encoding.UTF8);
 		}
 		catch { }
 	}
 
-	private static List<VoxCpmProfile> LoadVoiceProfiles()
+	private static string GetDefaultTimelineVoice()
 	{
 		try
 		{
-			string path = GetVoiceProfilesPath();
+			string path = GetTtsEngineSettingsPath();
+			if (File.Exists(path))
+			{
+				using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+				if (doc.RootElement.TryGetProperty("default_voice", out var dv))
+					return dv.GetString() ?? "mms:mms_piseth";
+			}
+		}
+		catch { }
+		return "mms:mms_piseth";
+	}
+
+	private static void SetDefaultTimelineVoice(string voiceTag)
+	{
+		try
+		{
+			string mode = voiceTag.StartsWith("voxcpm", StringComparison.OrdinalIgnoreCase) ? "voxcpm2"
+				: (voiceTag.StartsWith("mms:", StringComparison.OrdinalIgnoreCase) ? "mms" : "edge");
+			File.WriteAllText(GetTtsEngineSettingsPath(), JsonSerializer.Serialize(new { engine = mode, default_voice = voiceTag }), Encoding.UTF8);
+		}
+		catch { }
+	}
+
+	private static List<VoiceLibraryEntry> GetBuiltinMmsPresets() => new List<VoiceLibraryEntry>
+	{
+		new VoiceLibraryEntry { id = "mms_piseth", index = 1, name = "Piseth (ពិសិដ្ឋ)", gender_age = "ប្រុស • វ័យកណ្តាល", role = "អ្នកនិទានរឿង", engine = "mms", model = "facebook/mms-tts-khm", pitch = -1.5, speed = 1.05, builtin = true },
+		new VoiceLibraryEntry { id = "mms_dara", index = 2, name = "Dara (ដារ៉ា)", gender_age = "ប្រុស • យុវវ័យ", role = "តួឯកប្រុស", engine = "mms", model = "facebook/mms-tts-khm", pitch = -0.5, speed = 1.10, builtin = true },
+		new VoiceLibraryEntry { id = "mms_sreymom", index = 3, name = "Srey Mom (ស្រីមុំ)", gender_age = "ស្រី • យុវវ័យ", role = "តួឯកស្រី", engine = "mms", model = "facebook/mms-tts-khm", pitch = 1.8, speed = 1.08, builtin = true },
+		new VoiceLibraryEntry { id = "mms_kosal", index = 4, name = "Kosal (កុសល)", gender_age = "ប្រុស • ចាស់ទុំ", role = "ព្រឹទ្ធាចារ្យ/គ្រូ", engine = "mms", model = "facebook/mms-tts-khm", pitch = -3.5, speed = 0.95, builtin = true },
+		new VoiceLibraryEntry { id = "mms_vireak", index = 5, name = "Vireak (វីរៈ)", gender_age = "ប្រុស • យុវវ័យ", role = "តួចិត្តអាក្រក់", engine = "mms", model = "facebook/mms-tts-khm", pitch = 0.5, speed = 1.15, builtin = true },
+		new VoiceLibraryEntry { id = "mms_nita", index = 6, name = "Nita (នីតា)", gender_age = "ស្រី • ក្មេងស្រី", role = "តួរងស្រី/ប្អូនស្រី", engine = "mms", model = "facebook/mms-tts-khm", pitch = 2.8, speed = 1.15, builtin = true },
+		new VoiceLibraryEntry { id = "mms_rith", index = 7, name = "Rith (រិទ្ធ)", gender_age = "ប្រុស • យុវវ័យ", role = "មិត្តភក្តិ/តួកំប្លែង", engine = "mms", model = "facebook/mms-tts-khm", pitch = 0.0, speed = 1.12, builtin = true },
+		new VoiceLibraryEntry { id = "mms_tevy", index = 8, name = "Tevy (ទេវី)", gender_age = "ស្រី • វ័យកណ្តាល", role = "ម្ចាស់ក្សត្រី/មេដឹកនាំ", engine = "mms", model = "facebook/mms-tts-khm", pitch = 1.0, speed = 1.00, builtin = true },
+		new VoiceLibraryEntry { id = "mms_veasna", index = 9, name = "Veasna (វាសនា)", gender_age = "ប្រុស • កុមារា", role = "តួឯកកាលនៅក្មេង", engine = "mms", model = "facebook/mms-tts-khm", pitch = 3.2, speed = 1.12, builtin = true },
+		new VoiceLibraryEntry { id = "mms_yeaymao", index = 10, name = "Yeay Mao (យាយម៉ៅ)", gender_age = "ស្រី • ចាស់ជរា", role = "យាយ/គ្រូធ្មប់", engine = "mms", model = "facebook/mms-tts-khm", pitch = -2.2, speed = 0.92, builtin = true }
+	};
+
+	private static List<VoiceLibraryEntry> LoadVoiceLibrary()
+	{
+		try
+		{
+			string path = GetVoiceLibraryPath();
 			if (File.Exists(path))
 			{
 				string json = File.ReadAllText(path, Encoding.UTF8);
-				var list = JsonSerializer.Deserialize<List<VoxCpmProfile>>(json);
-				if (list != null) return list;
+				var list = JsonSerializer.Deserialize<List<VoiceLibraryEntry>>(json);
+				if (list != null && list.Count >= 10)
+				{
+					for (int i = 0; i < list.Count; i++) list[i].index = i + 1;
+					return list;
+				}
 			}
 		}
 		catch (Exception ex)
 		{
-			Log("LoadVoiceProfiles error: " + ex.Message);
+			Log("LoadVoiceLibrary error: " + ex.Message);
 		}
-		return new List<VoxCpmProfile>
-		{
-			new VoxCpmProfile { id = "hero_male", name = "Hero Male", ref_audio_path = "", ref_transcript = "" },
-			new VoxCpmProfile { id = "heroine_female", name = "Heroine Female", ref_audio_path = "", ref_transcript = "" },
-			new VoxCpmProfile { id = "narrator", name = "Narrator", ref_audio_path = "", ref_transcript = "" },
-			new VoxCpmProfile { id = "villain", name = "Villain", ref_audio_path = "", ref_transcript = "" }
-		};
+		var defaults = GetBuiltinMmsPresets();
+		SaveVoiceLibrary(defaults);
+		return defaults;
 	}
 
-	private static void SaveVoiceProfiles(List<VoxCpmProfile> profiles)
+	private static void SaveVoiceLibrary(List<VoiceLibraryEntry> entries)
 	{
-		string path = GetVoiceProfilesPath();
-		string json = JsonSerializer.Serialize(profiles ?? new List<VoxCpmProfile>(), new JsonSerializerOptions { WriteIndented = true });
+		var list = entries ?? GetBuiltinMmsPresets();
+		for (int i = 0; i < list.Count; i++) list[i].index = i + 1;
+		string path = GetVoiceLibraryPath();
+		string json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
 		File.WriteAllText(path, json, Encoding.UTF8);
 	}
 
+	private static string GetVoiceTag(VoiceLibraryEntry entry)
+	{
+		if (entry == null) return "mms:mms_piseth";
+		string prefix = string.Equals(entry.engine, "voxcpm2", StringComparison.OrdinalIgnoreCase) ? "voxcpm2:" : "mms:";
+		return prefix + entry.id;
+	}
+
 	private static async Task<(bool Ok, string WavPath, string Error)> RunVoxCpmPreviewAsync(
-		string text, string voiceId, string refAudioPath, string refTranscript, double speed = 1.0, int pitch = 0, bool playInPython = true)
+		string text, string voiceId, string refAudioPath, string refTranscript, double speed = 1.0, int pitch = 0, bool playInPython = false, string engineOverride = "")
 	{
 		string tempJson = null;
 		try
@@ -3446,10 +3532,11 @@ public static class Hook
 				speed = speed,
 				volume = 1.4,
 				pitch = pitch,
+				engine = engineOverride,
 				api_keys = apiKeys,
-				profiles_path = GetVoiceProfilesPath(),
+				profiles_path = GetVoiceLibraryPath(),
 				play_preview = playInPython,
-				block_playback = true
+				block_playback = playInPython
 			});
 			tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, payloadJson, Encoding.UTF8);
@@ -3507,16 +3594,16 @@ public static class Hook
 	{
 		try
 		{
-			List<VoxCpmProfile> profiles = LoadVoiceProfiles();
-			int selectedIdx = profiles.Count > 0 ? 0 : -1;
+			List<VoiceLibraryEntry> library = LoadVoiceLibrary();
+			string defaultTag = GetDefaultTimelineVoice();
 
 			Window dialog = new Window
 			{
-				Title = "VoxCPM 2 Voice Studio - SNA-Dubber",
+				Title = "VoxCPM 2 Studio — Unified Voice Library",
 				Owner = owner,
 				WindowStartupLocation = WindowStartupLocation.CenterOwner,
 				Width = 760,
-				Height = 590,
+				Height = 600,
 				ResizeMode = ResizeMode.NoResize,
 				WindowStyle = WindowStyle.None,
 				AllowsTransparency = true,
@@ -3542,27 +3629,24 @@ public static class Hook
 			};
 
 			Grid root = new Grid();
-			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
-			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
-			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Test Voice section
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-			// Header
-			Grid header = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+			Grid header = new Grid { Margin = new Thickness(0, 0, 0, 12) };
 			header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 			header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 			header.Children.Add(new TextBlock
 			{
-				Text = "🎙️ Khmer Voice Studio (facebook/mms-tts-khm)",
-				FontSize = 18,
+				Text = "🎙️ VoxCPM 2 Studio — Unified Voice Library (MMS Khmer + VoxCPM 2)",
+				FontSize = 17,
 				FontWeight = FontWeights.Bold,
 				Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)),
 				VerticalAlignment = VerticalAlignment.Center
 			});
 			Button btnClose = new Button
 			{
-				Content = "✕",
-				Width = 30,
-				Height = 30,
+				Content = "✕", Width = 30, Height = 30,
 				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
 				Foreground = Brushes.White,
 				BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
@@ -3570,331 +3654,213 @@ public static class Hook
 				Cursor = Cursors.Hand
 			};
 			SetControlCornerRadius(btnClose, 15);
-			btnClose.Click += (s, e) => dialog.Close();
+			btnClose.Click += (s, e) => { StopActivePreviewPlayback(); dialog.Close(); };
 			Grid.SetColumn(btnClose, 1);
 			header.Children.Add(btnClose);
 			Grid.SetRow(header, 0);
 			root.Children.Add(header);
 
-			// Body: Left profile list, Right editor
-			Grid body = new Grid { Margin = new Thickness(0, 0, 0, 14) };
-			body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
-			body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-			body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-			Border listCard = new Border
+			ScrollViewer sv = new ScrollViewer
 			{
-				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
-				CornerRadius = new CornerRadius(10),
-				BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-				BorderThickness = new Thickness(1),
-				Padding = new Thickness(10)
-			};
-			Grid listGrid = new Grid();
-			listGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-			listGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-			ListBox lbProfiles = new ListBox
-			{
-				Background = Brushes.Transparent,
-				BorderThickness = new Thickness(0),
-				Foreground = Brushes.White
-			};
-			listGrid.Children.Add(lbProfiles);
-
-			StackPanel listActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-			Button btnAddProfile = new Button
-			{
-				Content = "+ New",
-				Padding = new Thickness(10, 5, 10, 5),
-				Background = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
-				Foreground = Brushes.White,
-				BorderThickness = new Thickness(0),
-				Margin = new Thickness(0, 0, 6, 0),
-				Cursor = Cursors.Hand
-			};
-			Button btnDeleteProfile = new Button
-			{
-				Content = "Delete",
-				Padding = new Thickness(10, 5, 10, 5),
-				Background = new SolidColorBrush(Color.FromRgb(153, 27, 27)),
-				Foreground = Brushes.White,
-				BorderThickness = new Thickness(0),
-				Cursor = Cursors.Hand
-			};
-			listActions.Children.Add(btnAddProfile);
-			listActions.Children.Add(btnDeleteProfile);
-			Grid.SetRow(listActions, 1);
-			listGrid.Children.Add(listActions);
-			listCard.Child = listGrid;
-			body.Children.Add(listCard);
-
-			// Right Editor
-			Border editorCard = new Border
-			{
-				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
-				CornerRadius = new CornerRadius(10),
-				BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-				BorderThickness = new Thickness(1),
-				Padding = new Thickness(14)
-			};
-			StackPanel editorStack = new StackPanel();
-			editorStack.Children.Add(new TextBlock { Text = "Character Name", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
-			TextBox txtCharName = new TextBox
-			{
-				Height = 32, Padding = new Thickness(8, 5, 8, 5),
-				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
-				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), Margin = new Thickness(0, 0, 0, 10)
-			};
-			editorStack.Children.Add(txtCharName);
-
-			editorStack.Children.Add(new TextBlock { Text = "Reference Audio Path (.wav / .mp3, 5–10s clean sample)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
-			Grid audioRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-			audioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-			audioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-			TextBox txtRefAudio = new TextBox
-			{
-				Height = 32, Padding = new Thickness(8, 5, 8, 5),
-				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
-				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
-			};
-			Button btnBrowseAudio = new Button
-			{
-				Content = "Browse...",
-				Height = 32,
-				Padding = new Thickness(12, 4, 12, 4),
-				Margin = new Thickness(8, 0, 0, 0),
-				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
-				Foreground = Brushes.White,
-				BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
-				Cursor = Cursors.Hand
-			};
-			Grid.SetColumn(btnBrowseAudio, 1);
-			audioRow.Children.Add(txtRefAudio);
-			audioRow.Children.Add(btnBrowseAudio);
-			editorStack.Children.Add(audioRow);
-
-			editorStack.Children.Add(new TextBlock { Text = "Reference Transcript (phonetic / English / Chinese text matching the sample)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
-			TextBox txtRefTranscript = new TextBox
-			{
-				Height = 78, Padding = new Thickness(8), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
 				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
-				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), Margin = new Thickness(0, 0, 0, 12)
+				Margin = new Thickness(0, 0, 0, 12)
 			};
-			editorStack.Children.Add(txtRefTranscript);
+			StackPanel listPanel = new StackPanel();
+			sv.Content = listPanel;
+			Grid.SetRow(sv, 1);
+			root.Children.Add(sv);
 
-			Button btnSaveProfile = new Button
+			Grid footer = new Grid();
+			footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			TextBlock txtStatus = new TextBlock
 			{
-				Content = "💾 Save Profile to voice_profiles.json",
-				Height = 34,
-				Padding = new Thickness(14, 6, 14, 6),
+				Text = $"Default Timeline Voice: {defaultTag}  •  Click ⏯️ on any row to preview",
+				FontSize = 11.5,
+				Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+				VerticalAlignment = VerticalAlignment.Center,
+				TextTrimming = TextTrimming.CharacterEllipsis
+			};
+			footer.Children.Add(txtStatus);
+
+			Button btnOpenClone = new Button
+			{
+				Content = "🧬 Open VoxCPM 2 Clone...",
+				Height = 32,
+				Padding = new Thickness(14, 4, 14, 4),
 				Background = new SolidColorBrush(Color.FromRgb(2, 132, 199)),
 				Foreground = Brushes.White,
 				BorderThickness = new Thickness(0),
 				FontWeight = FontWeights.SemiBold,
-				HorizontalAlignment = HorizontalAlignment.Left,
 				Cursor = Cursors.Hand
 			};
-			editorStack.Children.Add(btnSaveProfile);
+			Grid.SetColumn(btnOpenClone, 1);
+			footer.Children.Add(btnOpenClone);
+			Grid.SetRow(footer, 2);
+			root.Children.Add(footer);
 
-			editorCard.Child = editorStack;
-			Grid.SetColumn(editorCard, 2);
-			body.Children.Add(editorCard);
-			Grid.SetRow(body, 1);
-			root.Children.Add(body);
-
-			// Row 2: Test Voice (តេស្តសំឡេង)
-			Border testCard = new Border
+			Action rebuildRows = null;
+			rebuildRows = () =>
 			{
-				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
-				CornerRadius = new CornerRadius(10),
-				BorderBrush = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
-				BorderThickness = new Thickness(1),
-				Padding = new Thickness(14)
+				listPanel.Children.Clear();
+				library = LoadVoiceLibrary();
+				defaultTag = GetDefaultTimelineVoice();
+
+				foreach (var entry in library)
+				{
+					string entryTag = GetVoiceTag(entry);
+					bool isDefault = string.Equals(entryTag, defaultTag, StringComparison.OrdinalIgnoreCase);
+					bool isCustom = !entry.builtin;
+
+					Border rowCard = new Border
+					{
+						Background = new SolidColorBrush(isDefault ? Color.FromRgb(30, 27, 75) : Color.FromRgb(11, 18, 34)),
+						BorderBrush = new SolidColorBrush(isDefault ? Color.FromRgb(168, 85, 247) : Color.FromRgb(30, 41, 59)),
+						BorderThickness = new Thickness(1),
+						CornerRadius = new CornerRadius(8),
+						Padding = new Thickness(12, 8, 12, 8),
+						Margin = new Thickness(0, 0, 0, 6)
+					};
+					Grid rowGrid = new Grid();
+					rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+					rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+					StackPanel infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+					string badge = isCustom ? " [VoxCPM 2]" : "";
+					infoStack.Children.Add(new TextBlock
+					{
+						Text = $"{entry.index}. {entry.name} — {entry.gender_age} • {entry.role}{badge}",
+						FontSize = 13,
+						FontWeight = FontWeights.SemiBold,
+						Foreground = Brushes.White
+					});
+					infoStack.Children.Add(new TextBlock
+					{
+						Text = isCustom
+							? $"Engine: VoxCPM 2 Clone • Sample: {Path.GetFileName(entry.ref_audio_path)}"
+							: $"Engine: facebook/mms-tts-khm • Pitch: {(entry.pitch >= 0 ? "+" : "")}{entry.pitch:0.0} st • Speed: {entry.speed:0.00}x",
+						FontSize = 11,
+						Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+						Margin = new Thickness(0, 2, 0, 0)
+					});
+					rowGrid.Children.Add(infoStack);
+
+					StackPanel btnStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+					Button btnPreview = new Button
+					{
+						Content = "⏯️",
+						Width = 34,
+						Height = 30,
+						Margin = new Thickness(6, 0, 0, 0),
+						Background = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+						Foreground = Brushes.White,
+						BorderThickness = new Thickness(0),
+						Cursor = Cursors.Hand,
+						ToolTip = "Play / Pause Khmer preview"
+					};
+					string previewKey = "studio_" + entry.id;
+					btnPreview.Click += async (s, e) =>
+					{
+						if (IsPreviewPlaying(previewKey))
+						{
+							StopActivePreviewPlayback();
+							txtStatus.Text = $"Paused preview for {entry.name}.";
+							return;
+						}
+						btnPreview.IsEnabled = false;
+						btnPreview.Content = "⏳";
+						txtStatus.Text = $"Synthesizing Khmer preview for {entry.index}. {entry.name}...";
+						txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+
+						string sample = $"សួស្តី! ខ្ញុំឈ្មោះ {entry.name} នេះជាការសាកល្បងសំឡេងនៅក្នុងកម្មវិធី SNA-Dubber។";
+						var res = await RunVoxCpmPreviewAsync(
+							sample, entryTag, entry.ref_audio_path ?? "", entry.ref_transcript ?? "",
+							1.0, 0, playInPython: false, engineOverride: entry.engine);
+						if (res.Ok)
+						{
+							StartWavPreviewPlayback(previewKey, res.WavPath);
+							txtStatus.Text = $"▶ Playing {entry.index}. {entry.name}";
+							txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+						}
+						else
+						{
+							txtStatus.Text = $"Preview failed: {res.Error}";
+							txtStatus.Foreground = Brushes.OrangeRed;
+						}
+						btnPreview.Content = "⏯️";
+						btnPreview.IsEnabled = true;
+					};
+					btnStack.Children.Add(btnPreview);
+
+					Button btnSetDefault = new Button
+					{
+						Content = isDefault ? "✓ Default" : "Set as Default Timeline Voice",
+						Height = 30,
+						Padding = new Thickness(10, 2, 10, 2),
+						Margin = new Thickness(6, 0, 0, 0),
+						Background = new SolidColorBrush(isDefault ? Color.FromRgb(6, 95, 70) : Color.FromRgb(30, 41, 59)),
+						Foreground = Brushes.White,
+						BorderBrush = new SolidColorBrush(isDefault ? Color.FromRgb(16, 185, 129) : Color.FromRgb(71, 85, 105)),
+						BorderThickness = new Thickness(1),
+						FontSize = 11,
+						Cursor = Cursors.Hand
+					};
+					btnSetDefault.Click += (s, e) =>
+					{
+						SetDefaultTimelineVoice(entryTag);
+						if (vm?.DialogueLines != null)
+						{
+							foreach (var dl in vm.DialogueLines)
+							{
+								if (string.IsNullOrWhiteSpace(dl.VoiceProfile))
+									dl.VoiceProfile = entryTag;
+							}
+						}
+						RefreshAllDialogueVoiceDropdowns(owner, vm);
+						rebuildRows();
+						txtStatus.Text = $"Default timeline voice set to {entry.index}. {entry.name}.";
+						txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+					};
+					btnStack.Children.Add(btnSetDefault);
+
+					if (isCustom)
+					{
+						Button btnDel = new Button
+						{
+							Content = "🗑️",
+							Width = 32,
+							Height = 30,
+							Margin = new Thickness(6, 0, 0, 0),
+							Background = new SolidColorBrush(Color.FromRgb(153, 27, 27)),
+							Foreground = Brushes.White,
+							BorderThickness = new Thickness(0),
+							Cursor = Cursors.Hand,
+							ToolTip = "Delete custom cloned voice"
+						};
+						btnDel.Click += (s, e) =>
+						{
+							library.RemoveAll(x => string.Equals(x.id, entry.id, StringComparison.OrdinalIgnoreCase));
+							SaveVoiceLibrary(library);
+							RefreshAllDialogueVoiceDropdowns(owner, vm);
+							rebuildRows();
+						};
+						btnStack.Children.Add(btnDel);
+					}
+
+					Grid.SetColumn(btnStack, 1);
+					rowGrid.Children.Add(btnStack);
+					rowCard.Child = rowGrid;
+					listPanel.Children.Add(rowCard);
+				}
 			};
-			StackPanel testStack = new StackPanel();
-			testStack.Children.Add(new TextBlock
-			{
-				Text = "🔊 Test Voice (តេស្តសំឡេង)",
-				FontSize = 13.5,
-				FontWeight = FontWeights.Bold,
-				Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)),
-				Margin = new Thickness(0, 0, 0, 8)
-			});
-			Grid testRow = new Grid();
-			testRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-			testRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-			TextBox txtPreviewText = new TextBox
-			{
-				Text = "សួស្តី! នេះជាការសាកល្បងសំឡេង VoxCPM 2 ជាភាសាខ្មែរ។",
-				Height = 34, Padding = new Thickness(8, 6, 8, 6),
-				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
-				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
-			};
-			Button btnPlayPreview = new Button
-			{
-				Content = "▶️ Play Preview",
-				Height = 34,
-				Padding = new Thickness(16, 6, 16, 6),
-				Margin = new Thickness(10, 0, 0, 0),
-				Background = new SolidColorBrush(Color.FromRgb(147, 51, 234)),
-				Foreground = Brushes.White,
-				BorderThickness = new Thickness(0),
-				FontWeight = FontWeights.Bold,
-				Cursor = Cursors.Hand
-			};
-			Grid.SetColumn(btnPlayPreview, 1);
-			testRow.Children.Add(txtPreviewText);
-			testRow.Children.Add(btnPlayPreview);
-			testStack.Children.Add(testRow);
+			rebuildRows();
 
-			TextBlock txtTestStatus = new TextBlock
+			btnOpenClone.Click += (s, e) =>
 			{
-				Text = "Select a profile with a 5–10s reference audio sample and click Play Preview.",
-				FontSize = 11.5,
-				Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-				Margin = new Thickness(0, 6, 0, 0)
-			};
-			testStack.Children.Add(txtTestStatus);
-			testCard.Child = testStack;
-			Grid.SetRow(testCard, 2);
-			root.Children.Add(testCard);
-
-			Action refreshList = () =>
-			{
-				lbProfiles.Items.Clear();
-				foreach (var p in profiles)
-				{
-					string indicator = !string.IsNullOrWhiteSpace(p.ref_audio_path) && File.Exists(p.ref_audio_path) ? "●" : "○";
-					lbProfiles.Items.Add($"{indicator} {p.name}");
-				}
-				if (selectedIdx >= 0 && selectedIdx < profiles.Count)
-				{
-					lbProfiles.SelectedIndex = selectedIdx;
-					var cur = profiles[selectedIdx];
-					txtCharName.Text = cur.name ?? "";
-					txtRefAudio.Text = cur.ref_audio_path ?? "";
-					txtRefTranscript.Text = cur.ref_transcript ?? "";
-				}
-				else
-				{
-					txtCharName.Text = "";
-					txtRefAudio.Text = "";
-					txtRefTranscript.Text = "";
-				}
-			};
-			refreshList();
-
-			lbProfiles.SelectionChanged += (s, e) =>
-			{
-				if (lbProfiles.SelectedIndex >= 0 && lbProfiles.SelectedIndex < profiles.Count)
-				{
-					selectedIdx = lbProfiles.SelectedIndex;
-					var cur = profiles[selectedIdx];
-					txtCharName.Text = cur.name ?? "";
-					txtRefAudio.Text = cur.ref_audio_path ?? "";
-					txtRefTranscript.Text = cur.ref_transcript ?? "";
-				}
-			};
-
-			btnAddProfile.Click += (s, e) =>
-			{
-				var newProf = new VoxCpmProfile
-				{
-					id = "char_" + Guid.NewGuid().ToString("N").Substring(0, 6),
-					name = $"Character {profiles.Count + 1}",
-					ref_audio_path = "",
-					ref_transcript = ""
-				};
-				profiles.Add(newProf);
-				selectedIdx = profiles.Count - 1;
-				SaveVoiceProfiles(profiles);
-				refreshList();
-				RefreshAllDialogueVoiceDropdowns(owner, vm);
-			};
-
-			btnDeleteProfile.Click += (s, e) =>
-			{
-				if (selectedIdx >= 0 && selectedIdx < profiles.Count)
-				{
-					profiles.RemoveAt(selectedIdx);
-					selectedIdx = profiles.Count > 0 ? Math.Min(selectedIdx, profiles.Count - 1) : -1;
-					SaveVoiceProfiles(profiles);
-					refreshList();
-					RefreshAllDialogueVoiceDropdowns(owner, vm);
-				}
-			};
-
-			btnBrowseAudio.Click += (s, e) =>
-			{
-				var ofd = new Microsoft.Win32.OpenFileDialog
-				{
-					Title = "Select Reference Voice Sample (5–10s clean .wav / .mp3)",
-					Filter = "Audio Files (*.wav;*.mp3)|*.wav;*.mp3|All Files (*.*)|*.*"
-				};
-				if (ofd.ShowDialog(dialog) == true)
-				{
-					txtRefAudio.Text = ofd.FileName;
-				}
-			};
-
-			btnSaveProfile.Click += (s, e) =>
-			{
-				string name = txtCharName.Text.Trim();
-				string audioPath = txtRefAudio.Text.Trim();
-				string transcript = txtRefTranscript.Text.Trim();
-				if (string.IsNullOrWhiteSpace(name))
-				{
-					txtTestStatus.Text = "Character Name is required.";
-					txtTestStatus.Foreground = Brushes.OrangeRed;
-					return;
-				}
-				if (selectedIdx < 0 || selectedIdx >= profiles.Count)
-				{
-					profiles.Add(new VoxCpmProfile { id = "char_" + Guid.NewGuid().ToString("N").Substring(0, 6) });
-					selectedIdx = profiles.Count - 1;
-				}
-				profiles[selectedIdx].name = name;
-				profiles[selectedIdx].ref_audio_path = audioPath;
-				profiles[selectedIdx].ref_transcript = transcript;
-				SaveVoiceProfiles(profiles);
-				refreshList();
-				RefreshAllDialogueVoiceDropdowns(owner, vm);
-				txtTestStatus.Text = $"Saved profile '{name}' to voice_profiles.json.";
-				txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
-			};
-
-			btnPlayPreview.Click += async (s, e) =>
-			{
-				string sampleText = txtPreviewText.Text.Trim();
-				string refAudio = txtRefAudio.Text.Trim();
-				string refText = txtRefTranscript.Text.Trim();
-				string charName = txtCharName.Text.Trim();
-				if (string.IsNullOrWhiteSpace(sampleText))
-				{
-					txtTestStatus.Text = "Please enter Khmer text to preview.";
-					return;
-				}
-
-				btnPlayPreview.IsEnabled = false;
-				btnPlayPreview.Content = "⏳ Generating...";
-				txtTestStatus.Text = "Synthesizing Khmer audio with facebook/mms-tts-khm in background...";
-				txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
-
-				var res = await RunVoxCpmPreviewAsync(sampleText, charName, refAudio, refText, 1.0, 0, playInPython: true);
-				if (res.Ok)
-				{
-					txtTestStatus.Text = $"✓ Preview played ({Path.GetFileName(res.WavPath)}).";
-					txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
-				}
-				else
-				{
-					txtTestStatus.Text = $"Preview failed: {res.Error}";
-					txtTestStatus.Foreground = Brushes.OrangeRed;
-				}
-				btnPlayPreview.IsEnabled = true;
-				btnPlayPreview.Content = "▶️ Play Preview";
+				StopActivePreviewPlayback();
+				dialog.Close();
+				ShowVoxCpmCloneDialog(owner, vm);
 			};
 
 			outerFrame.Child = root;
@@ -3904,6 +3870,295 @@ public static class Hook
 		catch (Exception ex)
 		{
 			Log("ShowVoxCpmStudioDialog error: " + ex.Message);
+		}
+	}
+
+	private static void ShowVoxCpmCloneDialog(Window owner, MainViewModel vm)
+	{
+		try
+		{
+			Window dialog = new Window
+			{
+				Title = "VoxCPM 2 Clone — Upload, Test ⏯️ & Post to List",
+				Owner = owner,
+				WindowStartupLocation = WindowStartupLocation.CenterOwner,
+				Width = 650,
+				Height = 560,
+				ResizeMode = ResizeMode.NoResize,
+				WindowStyle = WindowStyle.None,
+				AllowsTransparency = true,
+				Background = Brushes.Transparent,
+				ShowInTaskbar = false,
+				FontFamily = new FontFamily("Segoe UI, Khmer OS Battambang")
+			};
+
+			Border outerFrame = new Border
+			{
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+				CornerRadius = new CornerRadius(16),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(2, 132, 199)),
+				BorderThickness = new Thickness(1.2),
+				Padding = new Thickness(20)
+			};
+			outerFrame.MouseLeftButtonDown += (s, e) =>
+			{
+				if (e.LeftButton == MouseButtonState.Pressed)
+				{
+					try { dialog.DragMove(); } catch { }
+				}
+			};
+
+			StackPanel root = new StackPanel();
+			Grid header = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+			header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			header.Children.Add(new TextBlock
+			{
+				Text = "🧬 VoxCPM 2 Clone — Create Custom Voice",
+				FontSize = 18,
+				FontWeight = FontWeights.Bold,
+				Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+				VerticalAlignment = VerticalAlignment.Center
+			});
+			Button btnClose = new Button
+			{
+				Content = "✕", Width = 30, Height = 30,
+				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+				Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+				BorderThickness = new Thickness(1),
+				Cursor = Cursors.Hand
+			};
+			SetControlCornerRadius(btnClose, 15);
+			btnClose.Click += (s, e) => { StopActivePreviewPlayback(); dialog.Close(); };
+			Grid.SetColumn(btnClose, 1);
+			header.Children.Add(btnClose);
+			root.Children.Add(header);
+
+			root.Children.Add(new TextBlock { Text = "Voice Name", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			TextBox txtVoiceName = new TextBox
+			{
+				Height = 32, Padding = new Thickness(8, 5, 8, 5),
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), Margin = new Thickness(0, 0, 0, 10)
+			};
+			root.Children.Add(txtVoiceName);
+
+			Grid metaGrid = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+			metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+			metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+			metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star) });
+
+			StackPanel gCol = new StackPanel();
+			gCol.Children.Add(new TextBlock { Text = "Gender (ភេទ)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			ComboBox cbGender = new ComboBox { Height = 32, SelectedIndex = 0 };
+			cbGender.Items.Add("ប្រុស");
+			cbGender.Items.Add("ស្រី");
+			gCol.Children.Add(cbGender);
+			metaGrid.Children.Add(gCol);
+
+			StackPanel aCol = new StackPanel();
+			aCol.Children.Add(new TextBlock { Text = "Age Group (វ័យ)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			ComboBox cbAge = new ComboBox { Height = 32, SelectedIndex = 1 };
+			cbAge.Items.Add("ក្មេង");
+			cbAge.Items.Add("យុវវ័យ");
+			cbAge.Items.Add("វ័យកណ្តាល");
+			cbAge.Items.Add("ចាស់");
+			aCol.Children.Add(cbAge);
+			Grid.SetColumn(aCol, 2);
+			metaGrid.Children.Add(aCol);
+
+			StackPanel rCol = new StackPanel();
+			rCol.Children.Add(new TextBlock { Text = "Character Role", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			TextBox txtRole = new TextBox
+			{
+				Text = "សម្រាប់តួអង្គ...", Height = 32, Padding = new Thickness(8, 5, 8, 5),
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+			};
+			rCol.Children.Add(txtRole);
+			Grid.SetColumn(rCol, 4);
+			metaGrid.Children.Add(rCol);
+			root.Children.Add(metaGrid);
+
+			root.Children.Add(new TextBlock { Text = "Upload Reference Audio (.wav / .mp3, 5–10s clean sample)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			Grid audioRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+			audioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			audioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			TextBox txtRefAudio = new TextBox
+			{
+				Height = 32, Padding = new Thickness(8, 5, 8, 5),
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+			};
+			Button btnBrowse = new Button
+			{
+				Content = "Upload Audio...", Height = 32, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(8, 0, 0, 0),
+				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)), Cursor = Cursors.Hand
+			};
+			btnBrowse.Click += (s, e) =>
+			{
+				var ofd = new Microsoft.Win32.OpenFileDialog
+				{
+					Title = "Select 5–10s Reference Audio (.wav / .mp3)",
+					Filter = "Audio Files (*.wav;*.mp3)|*.wav;*.mp3|All Files (*.*)|*.*"
+				};
+				if (ofd.ShowDialog(dialog) == true) txtRefAudio.Text = ofd.FileName;
+			};
+			Grid.SetColumn(btnBrowse, 1);
+			audioRow.Children.Add(txtRefAudio);
+			audioRow.Children.Add(btnBrowse);
+			root.Children.Add(audioRow);
+
+			root.Children.Add(new TextBlock { Text = "Reference Transcript (matching the sample)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			TextBox txtRefTranscript = new TextBox
+			{
+				Height = 58, Padding = new Thickness(8), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), Margin = new Thickness(0, 0, 0, 12)
+			};
+			root.Children.Add(txtRefTranscript);
+
+			Border sandbox = new Border
+			{
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+				BorderThickness = new Thickness(1),
+				CornerRadius = new CornerRadius(10),
+				Padding = new Thickness(12),
+				Margin = new Thickness(0, 0, 0, 12)
+			};
+			StackPanel sbStack = new StackPanel();
+			sbStack.Children.Add(new TextBlock
+			{
+				Text = "🧪 Test Sandbox (Gemini 2.5 Flash Khmer Phonetic Bridge + VoxCPM 2)",
+				FontSize = 12.5, FontWeight = FontWeights.Bold,
+				Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)), Margin = new Thickness(0, 0, 0, 6)
+			});
+			Grid sbRow = new Grid();
+			sbRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			sbRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			TextBox txtTestKhmer = new TextBox
+			{
+				Text = "សួស្តី! នេះជាការសាកល្បងសំឡេង VoxCPM 2 ជាភាសាខ្មែរ។",
+				Height = 34, Padding = new Thickness(8, 6, 8, 6),
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+			};
+			Button btnTestClone = new Button
+			{
+				Content = "⏯️ Test Clone", Height = 34, Padding = new Thickness(14, 6, 14, 6), Margin = new Thickness(8, 0, 0, 0),
+				Background = new SolidColorBrush(Color.FromRgb(126, 34, 206)), Foreground = Brushes.White,
+				BorderThickness = new Thickness(0), FontWeight = FontWeights.Bold, Cursor = Cursors.Hand
+			};
+			Grid.SetColumn(btnTestClone, 1);
+			sbRow.Children.Add(txtTestKhmer);
+			sbRow.Children.Add(btnTestClone);
+			sbStack.Children.Add(sbRow);
+			sandbox.Child = sbStack;
+			root.Children.Add(sandbox);
+
+			TextBlock txtCloneStatus = new TextBlock
+			{
+				Text = "Upload a 5–10s audio sample, test with ⏯️ Test Clone, then click ➕ Post to List.",
+				FontSize = 11.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+				Margin = new Thickness(0, 0, 0, 10)
+			};
+			root.Children.Add(txtCloneStatus);
+
+			Button btnPostToList = new Button
+			{
+				Content = "➕ Post to List", Height = 38, Padding = new Thickness(18, 6, 18, 6),
+				Background = new SolidColorBrush(Color.FromRgb(16, 185, 129)), Foreground = Brushes.Black,
+				BorderThickness = new Thickness(0), FontWeight = FontWeights.Bold, FontSize = 13,
+				HorizontalAlignment = HorizontalAlignment.Right, Cursor = Cursors.Hand
+			};
+			root.Children.Add(btnPostToList);
+
+			btnTestClone.Click += async (s, e) =>
+			{
+				if (IsPreviewPlaying("clone_sandbox"))
+				{
+					StopActivePreviewPlayback();
+					txtCloneStatus.Text = "Playback paused.";
+					return;
+				}
+				string sample = txtTestKhmer.Text.Trim();
+				string refAudio = txtRefAudio.Text.Trim();
+				string refText = txtRefTranscript.Text.Trim();
+				if (string.IsNullOrWhiteSpace(sample) || string.IsNullOrWhiteSpace(refAudio) || !File.Exists(refAudio))
+				{
+					txtCloneStatus.Text = "Please provide a valid Reference Audio (.wav/.mp3) and Khmer test text.";
+					txtCloneStatus.Foreground = Brushes.OrangeRed;
+					return;
+				}
+				btnTestClone.IsEnabled = false;
+				btnTestClone.Content = "⏳ Cloning...";
+				txtCloneStatus.Text = "Transliterating Khmer via Gemini 2.5 Flash & running VoxCPM 2...";
+				txtCloneStatus.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+
+				var res = await RunVoxCpmPreviewAsync(sample, txtVoiceName.Text.Trim(), refAudio, refText, 1.0, 0, playInPython: false, engineOverride: "voxcpm2");
+				if (res.Ok)
+				{
+					StartWavPreviewPlayback("clone_sandbox", res.WavPath);
+					txtCloneStatus.Text = "✓ Clone preview playing! Click ➕ Post to List to save.";
+					txtCloneStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+				}
+				else
+				{
+					txtCloneStatus.Text = "Clone test failed: " + res.Error;
+					txtCloneStatus.Foreground = Brushes.OrangeRed;
+				}
+				btnTestClone.Content = "⏯️ Test Clone";
+				btnTestClone.IsEnabled = true;
+			};
+
+			btnPostToList.Click += (s, e) =>
+			{
+				string vName = txtVoiceName.Text.Trim();
+				string refAudio = txtRefAudio.Text.Trim();
+				if (string.IsNullOrWhiteSpace(vName) || string.IsNullOrWhiteSpace(refAudio) || !File.Exists(refAudio))
+				{
+					txtCloneStatus.Text = "Voice Name and a valid Reference Audio file are required.";
+					txtCloneStatus.Foreground = Brushes.OrangeRed;
+					return;
+				}
+				var lib = LoadVoiceLibrary();
+				var newEntry = new VoiceLibraryEntry
+				{
+					id = "voxcpm2_" + Guid.NewGuid().ToString("N").Substring(0, 8),
+					index = lib.Count + 1,
+					name = vName,
+					gender_age = $"{cbGender.SelectedItem} • {cbAge.SelectedItem}",
+					role = string.IsNullOrWhiteSpace(txtRole.Text) ? "Custom Character" : txtRole.Text.Trim(),
+					engine = "voxcpm2",
+					model = "openbmb/VoxCPM-2",
+					pitch = 0.0,
+					speed = 1.0,
+					ref_audio_path = refAudio,
+					ref_transcript = txtRefTranscript.Text.Trim(),
+					builtin = false
+				};
+				lib.Add(newEntry);
+				SaveVoiceLibrary(lib);
+				RefreshAllDialogueVoiceDropdowns(owner, vm);
+				if (vm != null)
+					vm.ProjectStatusMessage = $"Added #{newEntry.index} '{newEntry.name}' (VoxCPM 2) to Voice Library.";
+				StopActivePreviewPlayback();
+				dialog.Close();
+				ShowVoxCpmStudioDialog(owner, vm);
+			};
+
+			outerFrame.Child = root;
+			dialog.Content = outerFrame;
+			dialog.ShowDialog();
+		}
+		catch (Exception ex)
+		{
+			Log("ShowVoxCpmCloneDialog error: " + ex.Message);
 		}
 	}
 
@@ -8094,7 +8349,9 @@ del ""%~f0""
 		if (!string.IsNullOrWhiteSpace(l.VoiceProfile))
 		{
 			string raw = l.VoiceProfile.Trim();
-			if (raw.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase))
+			if (raw.StartsWith("mms:", StringComparison.OrdinalIgnoreCase) ||
+				raw.StartsWith("voxcpm2:", StringComparison.OrdinalIgnoreCase) ||
+				raw.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase))
 				return raw;
 			string vp = raw.ToLowerInvariant();
 			if (vp.Contains("sreymom") || vp.Contains("female") || vp.Contains("srey") || vp.Contains("ស្រី"))
@@ -8102,6 +8359,12 @@ del ""%~f0""
 			if (vp.Contains("piset") || vp.Contains("piseth") || vp.Contains("male") || vp.Contains("ប្រុស"))
 				return "piset";
 			return raw;
+		}
+		string defVoice = GetDefaultTimelineVoice();
+		if (!string.IsNullOrWhiteSpace(defVoice) && (defVoice.StartsWith("mms:", StringComparison.OrdinalIgnoreCase) || defVoice.StartsWith("voxcpm", StringComparison.OrdinalIgnoreCase)))
+		{
+			l.VoiceProfile = defVoice;
+			return defVoice;
 		}
 		string detected = DetectGenderVoice(l);
 		l.VoiceProfile = detected;
@@ -8279,16 +8542,23 @@ del ""%~f0""
 			}
 			string voice = ResolveDialogueVoice(l);
 			l.VoiceProfile = voice;
-			bool useVoxCpm = IsVoxCpmEngineSelected() || voice.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase);
-			string safeVoiceSuffix = new string((voice.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase) ? voice.Substring(7) : voice)
-				.Select(ch => char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '_').ToArray()).Trim('_');
+			bool isMms = voice.StartsWith("mms:", StringComparison.OrdinalIgnoreCase);
+			bool isVox2 = voice.StartsWith("voxcpm", StringComparison.OrdinalIgnoreCase);
+			bool useUnifiedLib = isMms || isVox2;
+			string engineName = isVox2 ? "voxcpm2" : (isMms ? "mms" : "edge");
+			string stripped = voice;
+			foreach (string pfx in new[] { "mms:", "voxcpm2:", "voxcpm:" })
+			{
+				if (stripped.StartsWith(pfx, StringComparison.OrdinalIgnoreCase)) { stripped = stripped.Substring(pfx.Length); break; }
+			}
+			string safeVoiceSuffix = new string(stripped.Select(ch => char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '_').ToArray()).Trim('_');
 			if (string.IsNullOrWhiteSpace(safeVoiceSuffix))
 			{
 				safeVoiceSuffix = voice.IndexOf("sreymom", StringComparison.OrdinalIgnoreCase) >= 0 ? "sreymom" : "piset";
 			}
 			outPath = Path.Combine(cacheDirectory, $"line_{l.Index}_{safeVoiceSuffix}.mp3");
 			try { File.Delete(outPath + ".natural.mp3"); } catch { }
-			Log($"Synthesizing dialogue line {l.Index} with requested voice {voice} (engine={(useVoxCpm ? "voxcpm" : "edge")}).");
+			Log($"Synthesizing dialogue line {l.Index} with requested voice {voice} (engine={engineName}).");
 			// VoiceSpeed is a speech/TTS setting. Apply it to the generated voice;
 			// the preview video is always stream-copied at its original speed.
 			double speed = NormalizeVoiceSpeed(vm.VoiceSpeed);
@@ -8296,7 +8566,7 @@ del ""%~f0""
 			double volume = Math.Max(1.6, (l.Volume > 0.0) ? l.Volume * 1.6 : 1.6);
 			int pitch = l.Pitch;
 			bool synthesized = false;
-			if (!useVoxCpm)
+			if (!useUnifiedLib)
 			{
 				try
 				{
@@ -8313,7 +8583,7 @@ del ""%~f0""
 			}
 			if (!synthesized)
 			{
-				synthesized = await RunDirectPythonTtsAsync(text2, outPath, voice, speed, volume, pitch, useVoxCpm ? "voxcpm" : "edge", playPreview: false);
+				synthesized = await RunDirectPythonTtsAsync(text2, outPath, voice, speed, volume, pitch, engineName, playPreview: false);
 			}
 			if (synthesized && File.Exists(outPath) && new FileInfo(outPath).Length > 3500)
 			{
@@ -8387,7 +8657,8 @@ del ""%~f0""
 			}
 			string resolvedEngine = !string.IsNullOrWhiteSpace(engine)
 				? engine
-				: ((IsVoxCpmEngineSelected() || (voice ?? "").StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase)) ? "voxcpm" : "edge");
+				: ((voice ?? "").StartsWith("voxcpm", StringComparison.OrdinalIgnoreCase) ? "voxcpm2"
+					: ((voice ?? "").StartsWith("mms:", StringComparison.OrdinalIgnoreCase) ? "mms" : "edge"));
 			string contents = JsonSerializer.Serialize(new
 			{
 				text = text,
@@ -8397,7 +8668,7 @@ del ""%~f0""
 				volume = volume,
 				pitch = pitch,
 				engine = resolvedEngine,
-				profiles_path = GetVoiceProfilesPath(),
+				profiles_path = GetVoiceLibraryPath(),
 				api_keys = string.Join("\n", LoadGeminiApiKeys()),
 				play_preview = playPreview,
 				block_playback = playPreview
@@ -13125,15 +13396,15 @@ del ""%~f0""
 				InvalidateDialogueVoiceCache(line);
 			};
 
-			// Single-Line Test Button (▶️)
+			// Single-Line Test Button (⏯️)
 			Button testLineBtn = new Button
 			{
 				Tag = "DialogueLineTestButton",
 				DataContext = voiceSelector.DataContext,
-				Content = "▶️",
-				Width = 28,
+				Content = "⏯️",
+				Width = 30,
 				Height = Math.Max(28, voiceSelector.ActualHeight),
-				MinWidth = 28,
+				MinWidth = 30,
 				Padding = new Thickness(2),
 				Margin = new Thickness(5, 0, 0, 0),
 				Background = new SolidColorBrush(Color.FromRgb(15, 39, 68)),
@@ -13141,11 +13412,18 @@ del ""%~f0""
 				BorderBrush = new SolidColorBrush(Color.FromRgb(2, 132, 199)),
 				BorderThickness = new Thickness(1),
 				Cursor = Cursors.Hand,
-				ToolTip = "Test this line with its assigned character voice, PITCH, and VOICE SPEED"
+				ToolTip = "Play / Pause preview of this line with its assigned voice, PITCH, and VOICE SPEED"
 			};
 			testLineBtn.Click += async (sender, args) =>
 			{
 				if (sender is not Button btn || btn.DataContext is not DialogueLine line) return;
+				string lineKey = $"line_{line.Index}";
+				if (IsPreviewPlaying(lineKey))
+				{
+					StopActivePreviewPlayback();
+					vm.ProjectStatusMessage = $"Paused preview for line #{line.Index}.";
+					return;
+				}
 				string speechText = GetDialogueSpeechText(line);
 				if (string.IsNullOrWhiteSpace(speechText))
 				{
@@ -13160,7 +13438,8 @@ del ""%~f0""
 					double speed = NormalizeVoiceSpeed(vm.VoiceSpeed);
 					int pitch = line.Pitch;
 					double vol = Math.Max(1.4, line.Volume > 0 ? line.Volume * 1.4 : 1.4);
-					bool useVox = IsVoxCpmEngineSelected() || voice.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase);
+					string eng = voice.StartsWith("voxcpm", StringComparison.OrdinalIgnoreCase) ? "voxcpm2"
+						: (voice.StartsWith("mms:", StringComparison.OrdinalIgnoreCase) ? "mms" : "edge");
 
 					string previewDir = Path.Combine(Path.GetTempPath(), "SNA-Dubber", "LinePreview");
 					Directory.CreateDirectory(previewDir);
@@ -13169,12 +13448,18 @@ del ""%~f0""
 					vm.ProjectStatusMessage = $"Generating preview for line #{line.Index} ({voice}, speed {speed:0.00}x, pitch {pitch}Hz)...";
 					bool ok = await RunDirectPythonTtsAsync(
 						speechText, wavPath, voice, speed, vol, pitch,
-						engine: useVox ? "voxcpm" : "edge",
-						playPreview: true);
+						engine: eng,
+						playPreview: false);
 
-					vm.ProjectStatusMessage = ok
-						? $"✓ Played preview for line #{line.Index} ({voice})."
-						: $"Could not preview line #{line.Index}. Check Python/FFmpeg or VoxCPM profile.";
+					if (ok && File.Exists(wavPath))
+					{
+						StartWavPreviewPlayback(lineKey, wavPath);
+						vm.ProjectStatusMessage = $"▶ Playing preview for line #{line.Index} ({voice}).";
+					}
+					else
+					{
+						vm.ProjectStatusMessage = $"Could not preview line #{line.Index}. Check Python/FFmpeg or Voice Library.";
+					}
 				}
 				catch (Exception ex)
 				{
@@ -13182,7 +13467,7 @@ del ""%~f0""
 				}
 				finally
 				{
-					btn.Content = "▶️";
+					btn.Content = "⏯️";
 					btn.IsEnabled = true;
 				}
 			};
@@ -13222,17 +13507,20 @@ del ""%~f0""
 	private static void PopulateVoxCpmDropdown(ComboBox cb, DialogueLine line)
 	{
 		if (cb == null) return;
-		var profiles = LoadVoiceProfiles();
+		var library = LoadVoiceLibrary();
 		cb.Items.Clear();
 		cb.Items.Add(new ComboBoxItem { Content = "Edge-TTS (Auto)", Tag = "" });
 		int selectIdx = 0;
 		string currentVp = (line?.VoiceProfile ?? "").Trim();
-		for (int i = 0; i < profiles.Count; i++)
+		for (int i = 0; i < library.Count; i++)
 		{
-			string tag = "voxcpm:" + profiles[i].name;
-			cb.Items.Add(new ComboBoxItem { Content = "🎙️ " + profiles[i].name, Tag = tag });
+			var entry = library[i];
+			string tag = GetVoiceTag(entry);
+			string icon = string.Equals(entry.engine, "voxcpm2", StringComparison.OrdinalIgnoreCase) ? "🧬" : "🎙️";
+			cb.Items.Add(new ComboBoxItem { Content = $"{entry.index}. {icon} {entry.name}", Tag = tag });
 			if (string.Equals(currentVp, tag, StringComparison.OrdinalIgnoreCase) ||
-				string.Equals(currentVp, profiles[i].name, StringComparison.OrdinalIgnoreCase))
+				string.Equals(currentVp, entry.id, StringComparison.OrdinalIgnoreCase) ||
+				string.Equals(currentVp, entry.name, StringComparison.OrdinalIgnoreCase))
 			{
 				selectIdx = i + 1;
 			}
@@ -13355,12 +13643,13 @@ del ""%~f0""
 			if (voiceCombo != null)
 			{
 				voiceCombo.Items.Clear();
-				voiceCombo.Items.Add(new ComboBoxItem { Content = "🌐 Piset (Male)", Tag = "piset" });
-				voiceCombo.Items.Add(new ComboBoxItem { Content = "🌐 Srey Mom (Female)", Tag = "sreymom" });
-				foreach (var prof in LoadVoiceProfiles())
+				foreach (var entry in LoadVoiceLibrary())
 				{
-					voiceCombo.Items.Add(new ComboBoxItem { Content = "🎙️ " + prof.name, Tag = "voxcpm:" + prof.name });
+					string icon = string.Equals(entry.engine, "voxcpm2", StringComparison.OrdinalIgnoreCase) ? "🧬" : "🎙️";
+					voiceCombo.Items.Add(new ComboBoxItem { Content = $"{entry.index}. {icon} {entry.name}", Tag = GetVoiceTag(entry) });
 				}
+				voiceCombo.Items.Add(new ComboBoxItem { Content = "🌐 Edge-TTS Piset (Male)", Tag = "piset" });
+				voiceCombo.Items.Add(new ComboBoxItem { Content = "🌐 Edge-TTS Srey Mom (Female)", Tag = "sreymom" });
 				if (voiceCombo.Items.Count > 0) voiceCombo.SelectedIndex = 0;
 			}
 		}
