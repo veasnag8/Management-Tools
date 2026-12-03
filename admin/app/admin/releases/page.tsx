@@ -163,14 +163,14 @@ export default function ReleasesPage() {
           onClick={() => {
             const snaProd = products.find((p) => p.product_code === 'SNA_DUBBER');
             if (snaProd) setProductId(snaProd.id);
-            setVersion('2.4.1');
-            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.1/ToolDubber-Setup-v2.4.1.exe');
+            setVersion('2.4.2');
+            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.2/ToolDubber-Setup-v2.4.2.exe');
             setReleaseNotes(
-              '🚀 SNA-Dubber v2.4.1 — Unified Voice Library (facebook/mms-tts-khm + VoxCPM 2)\n' +
-              '1. 🎙️ VoxCPM 2 Studio: 10 built-in MMS Khmer presets (1. Piseth .. 10. Yeay Mao) + custom 11.+ cloned voices with ⏯️ preview & Default Timeline Voice.\n' +
-              '2. 🧬 VoxCPM 2 Clone: Upload 5–10s audio, Test ⏯️ with Gemini 2.5 Flash Khmer Phonetic Bridge, and ➕ Post to List.\n' +
-              '3. 🎭 Timeline & Dialogue Integration: Voice dropdowns, Bulk-Assign, ⏯️ line preview, and Khmer number-to-words normalizer.\n\n' +
-              'កំណែថ្មី v2.4.1៖ បន្ថែមបណ្ណាល័យសំឡេងរួម (MMS Khmer 10 សំឡេង + VoxCPM 2 Clone), ប៊ូតុង ⏯️ តេស្តសំឡេង និងការបម្លែងលេខទៅជាអក្សរខ្មែរ។'
+              '🚀 SNA-Dubber v2.4.2 — Fixed facebook/mms-tts-khm & VoxCPM 2 Preview\n' +
+              '1. 🔧 Fixed ModuleNotFoundError: edge_tts when previewing facebook/mms-tts-khm voices in VoxCPM 2 Studio.\n' +
+              '2. 📦 Added automatic Python dependency bootstrap (transformers, torch, scipy, soundfile, librosa).\n' +
+              '3. 🎙️ Unified Voice Library (10 MMS Khmer presets + VoxCPM 2 Clone) with ⏯️ preview.\n\n' +
+              'កំណែថ្មី v2.4.2៖ កែសម្រួលបញ្ហា Error ពេលតេស្តសំឡេង facebook/mms-tts-khm និងដំឡើង library ដោយស្វ័យប្រវត្តិ។'
             );
             setMandatory(false);
             setActive(true);
@@ -178,7 +178,7 @@ export default function ReleasesPage() {
           }}
           className="inline-flex items-center space-x-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-purple-500/20 transition-all self-start sm:self-auto"
         >
-          <span>⚡ Publish v2.4.1</span>
+          <span>⚡ Publish v2.4.2</span>
         </button>
 
         <button

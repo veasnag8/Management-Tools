@@ -207,7 +207,7 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
-	public const string APP_VERSION = "2.4.1";
+	public const string APP_VERSION = "2.4.2";
 
 	private static string GetAppVersion()
 	{
