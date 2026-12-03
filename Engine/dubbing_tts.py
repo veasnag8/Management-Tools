@@ -11,7 +11,6 @@ import os
 import sys
 import asyncio
 import subprocess
-import edge_tts
 from typing import List, Dict, Any, Optional
 
 VOICE_MAP = {
@@ -32,6 +31,7 @@ async def _synthesize_tier(
     errors: Optional[List[str]] = None
 ) -> bool:
     """Retry transient Edge TTS failures with backoff; discard partial audio."""
+    import edge_tts
     retry_delays = (0.75, 1.5, 3.0)
     for attempt in range(len(retry_delays) + 1):
         try:

@@ -23,12 +23,7 @@ tools_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "Tools
 if os.path.exists(tools_dir) and tools_dir not in os.environ.get("PATH", ""):
     os.environ["PATH"] = tools_dir + os.pathsep + os.environ.get("PATH", "")
 
-from transcriber import transcribe_video
-from translator import translate_dialogue_batch, regenerate_single_line
-from dubbing_tts import synthesize_sentence, synthesize_batch
-from voxcpm_tts import synthesize_voxcpm_sentence, play_preview_async
-from audio_separator import separate_audio_tracks
-from social_metadata import generate_social_copy
+# Lazy imports per action so MMS/VoxCPM2 preview never fails on unrelated missing packages.
 
 def check_environment() -> dict:
     """Verifies that Python, FFmpeg, and dependencies are operational."""
@@ -126,6 +121,7 @@ def main():
             response = {"success": True, "action": "ping", "data": check_environment()}
 
         elif action == "transcribe":
+            from transcriber import transcribe_video
             video_path = payload_data.get("video_path", "")
             api_key = payload_data.get("api_keys") or payload_data.get("api_key", "")
             model_name = payload_data.get("model_name", "gemini-3.5-flash-lite")
@@ -133,6 +129,7 @@ def main():
             response = {"success": True, "action": "transcribe", "segments": segments}
 
         elif action == "translate":
+            from translator import translate_dialogue_batch
             dialogue = payload_data.get("dialogue", [])
             api_key = payload_data.get("api_keys") or payload_data.get("api_key", "")
             context = payload_data.get("context", "")
@@ -141,6 +138,7 @@ def main():
             response = {"success": True, "action": "translate", "dialogue": translated, "usage": usage}
 
         elif action == "regenerate_line":
+            from translator import regenerate_single_line
             chinese = payload_data.get("chinese", "")
             api_key = payload_data.get("api_key", "")
             speaker = payload_data.get("speaker", "Character")
@@ -151,6 +149,8 @@ def main():
             response = {"success": True, "action": "regenerate_line", "result": res}
 
         elif action == "tts_single":
+            from dubbing_tts import synthesize_sentence
+            from voxcpm_tts import play_preview_async
             text = payload_data.get("text", "")
             output_path = payload_data.get("output_path", "")
             voice_id = payload_data.get("voice_id", "piset")
@@ -176,6 +176,7 @@ def main():
             response = {"success": res.get("success", False), "action": "tts_single", "data": res}
 
         elif action == "voxcpm_preview":
+            from voxcpm_tts import synthesize_voxcpm_sentence, play_preview_async
             text = payload_data.get("text", "")
             output_path = payload_data.get("output_path", "")
             voice_id = payload_data.get("voice_id", "")
@@ -205,6 +206,7 @@ def main():
             response = {"success": res.get("success", False), "action": "voxcpm_preview", "data": res}
 
         elif action == "tts_batch":
+            from dubbing_tts import synthesize_batch
             dialogue = payload_data.get("dialogue", [])
             output_dir = payload_data.get("output_dir", "")
             default_voice = payload_data.get("default_voice", "piset")
@@ -218,12 +220,14 @@ def main():
             response = {"success": True, "action": "tts_batch", "results": res}
 
         elif action == "separate_audio":
+            from audio_separator import separate_audio_tracks
             video_path = payload_data.get("video_path", "")
             output_dir = payload_data.get("output_dir", "")
             res = separate_audio_tracks(video_path, output_dir)
             response = {"success": res.get("success", False), "action": "separate_audio", "data": res}
 
         elif action == "generate_social":
+            from social_metadata import generate_social_copy
             title = payload_data.get("movie_title", "Chinese Movie")
             summary = payload_data.get("summary", "")
             api_key = payload_data.get("api_key", "")

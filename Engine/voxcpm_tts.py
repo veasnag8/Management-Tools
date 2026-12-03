@@ -178,6 +178,22 @@ def resolve_voice_entry(
     return library[0] if library else dict(BUILTIN_MMS_PRESETS[0])
 
 
+def _ensure_packages(packages: List[str]) -> None:
+    """Installs missing Python packages in the active interpreter on first use."""
+    try:
+        sys.stderr.write(f"Installing missing Python packages: {', '.join(packages)}...\n")
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--quiet", *packages],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"Missing required packages ({', '.join(packages)}) and auto-install failed: {exc}"
+        ) from exc
+
+
 def _get_mms_khm_model():
     """Lazy-loads facebook/mms-tts-khm (VitsModel + AutoTokenizer) once per process."""
     global _MMS_MODEL, _MMS_TOKENIZER
@@ -188,11 +204,12 @@ def _get_mms_khm_model():
         if _MMS_MODEL is not None and _MMS_TOKENIZER is not None:
             return _MMS_MODEL, _MMS_TOKENIZER
         try:
+            import torch  # type: ignore
+            import soundfile  # type: ignore
             from transformers import VitsModel, AutoTokenizer  # type: ignore
-        except ImportError as exc:
-            raise RuntimeError(
-                "transformers is not installed. Install with: pip install transformers torch scipy librosa"
-            ) from exc
+        except ImportError:
+            _ensure_packages(["transformers", "torch", "scipy", "soundfile", "librosa"])
+            from transformers import VitsModel, AutoTokenizer  # type: ignore
 
         sys.stderr.write("Lazy-loading facebook/mms-tts-khm model...\n")
         _MMS_TOKENIZER = AutoTokenizer.from_pretrained("facebook/mms-tts-khm")
@@ -211,11 +228,11 @@ def _get_voxcpm_model():
         if _VOXCPM_MODEL is not None:
             return _VOXCPM_MODEL
         try:
+            import soundfile  # type: ignore
             from voxcpm import VoxCPM  # type: ignore
-        except ImportError as exc:
-            raise RuntimeError(
-                "VoxCPM package is not installed. Install with: pip install voxcpm"
-            ) from exc
+        except ImportError:
+            _ensure_packages(["voxcpm", "soundfile"])
+            from voxcpm import VoxCPM  # type: ignore
 
         sys.stderr.write("Lazy-loading VoxCPM 2 model (openbmb/VoxCPM-2)...\n")
         _VOXCPM_MODEL = VoxCPM.from_pretrained("openbmb/VoxCPM-2")
@@ -439,8 +456,6 @@ def synthesize_voxcpm_sentence(
     raw_wav = output_path + ".raw.wav"
 
     try:
-        import soundfile as sf  # type: ignore
-
         if resolved_engine == "voxcpm2":
             ref_wav = ref_audio_path or entry.get("ref_audio_path") or ""
             ref_txt = ref_transcript or entry.get("ref_transcript") or ""
@@ -450,6 +465,7 @@ def synthesize_voxcpm_sentence(
             normalized_khmer = clean_subtitle_text(clean_text)
             phonetic_text = transliterate_khmer_to_phonetic(normalized_khmer, api_keys=api_keys)
             model = _get_voxcpm_model()
+            import soundfile as sf  # type: ignore
             wav_tensor = model.generate(
                 text=phonetic_text,
                 prompt_wav_path=ref_wav,
@@ -462,10 +478,10 @@ def synthesize_voxcpm_sentence(
             sample_rate = getattr(getattr(model, "tts_model", None), "sample_rate", 44100) or 44100
             sf.write(raw_wav, wav_tensor, sample_rate)
         else:
-            import torch  # type: ignore
-
             normalized_khmer = clean_subtitle_text(clean_text)
             model, tokenizer = _get_mms_khm_model()
+            import torch  # type: ignore
+            import soundfile as sf  # type: ignore
             inputs = tokenizer(normalized_khmer, return_tensors="pt")
             with torch.no_grad():
                 waveform = model(**inputs).waveform
