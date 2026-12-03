@@ -53,12 +53,10 @@ def get_or_create_release(tag: str, version: str, headers: dict) -> dict:
             "target_commitish": "main",
             "name": f"Tool Dubber v{version}",
             "body": (
-                "Speeds up only dialogue audio that exceeds the available time "
-                "before the next line, while keeping normal-speed speech unchanged "
-                "and preserving complete sentences without shifting their original "
-                "start times. The Save Update button returns to its original color "
-                "after processing finishes. Includes the full installer and fast "
-                "patch for existing installations."
+                "VoxCPM 2 Voice Studio (voice_profiles.json & Khmer voice preview), "
+                "Engine Toggle (Edge-TTS Neural vs VoxCPM 2 Clone), Character-to-Voice Mapping "
+                "with Bulk-Assign & Single-Line Preview, Khmer Phonetic Bridge (gemini-2.5-flash), "
+                "and Auto Update Center (/api/updates/check). Includes full installer and fast patch."
             ),
             "draft": False,
             "prerelease": False,

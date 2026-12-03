@@ -119,12 +119,16 @@ try {
 
     $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
     $manifest.latest_version = $appVersion
+    if ($manifest.PSObject.Properties['version']) { $manifest.version = $appVersion }
     $manifest.download_url = "https://github.com/veasnag8/Management-Tools/releases/download/v$appVersion/ToolDubber-Setup-v$appVersion.exe"
     $manifest.patch_url = "https://github.com/veasnag8/Management-Tools/releases/download/v$appVersion/ToolDubber-Patch-v$appVersion.zip"
     $manifest.patch_sha256 = $patchHash
     $manifest.patch_size_bytes = $patchSize
     $manifest.sha256 = $installerHash
-    $manifest.release_notes = "Version ${appVersion}: Speeds up only dialogue audio that exceeds the available time before the next line, keeps normal-speed speech unchanged, preserves complete sentences without moving their original start times, and restores the Save Update button's original color when processing finishes."
+    if ($manifest.PSObject.Properties['sha256_hash']) { $manifest.sha256_hash = $installerHash }
+    if ([string]::IsNullOrWhiteSpace($manifest.release_notes)) {
+        $manifest.release_notes = "Version ${appVersion}: VoxCPM 2 Voice Studio, Character-to-Voice Mapping, Single-Line Preview, Khmer Phonetic Bridge, and Auto Update Center."
+    }
     $manifestJson = $manifest | ConvertTo-Json -Depth 10
     [System.IO.File]::WriteAllText($manifestPath, $manifestJson, [System.Text.UTF8Encoding]::new($false))
 
