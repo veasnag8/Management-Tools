@@ -236,6 +236,44 @@ def main():
             res = generate_social_copy(title, summary, api_key, genre, model)
             response = {"success": res.get("success", False), "action": "generate_social", "data": res.get("data")}
 
+        elif action == "daemon":
+            # Persistent warm TTS worker: keeps facebook/mms-tts-khm loaded in RAM across requests
+            from voxcpm_tts import _get_mms_khm_model, synthesize_voxcpm_sentence
+            try:
+                _get_mms_khm_model()
+            except Exception:
+                pass
+            print(json.dumps({"success": True, "action": "daemon_ready"}, ensure_ascii=False), flush=True)
+            for raw_line in sys.stdin:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    req = json.loads(line)
+                    if req.get("action") == "ping":
+                        print(json.dumps({"success": True, "action": "ping"}, ensure_ascii=False), flush=True)
+                        continue
+                    if req.get("action") == "quit":
+                        break
+                    res = synthesize_voxcpm_sentence(
+                        text=req.get("text", ""),
+                        output_path=req.get("output_path", ""),
+                        voice_id=req.get("voice_id", ""),
+                        ref_audio_path=req.get("ref_audio_path", ""),
+                        ref_transcript=req.get("ref_transcript", ""),
+                        speed=float(req.get("speed", 1.0)),
+                        volume=float(req.get("volume", 1.0)),
+                        pitch_hz=float(req.get("pitch", 0)),
+                        max_duration_ms=int(req.get("max_duration_ms", 0) or 0),
+                        api_keys=req.get("api_keys", ""),
+                        profiles_path=req.get("profiles_path"),
+                        engine_override=req.get("engine", ""),
+                    )
+                    print(json.dumps({"success": res.get("success", False), "action": req.get("action", "voxcpm_preview"), "data": res}, ensure_ascii=False), flush=True)
+                except Exception as req_err:
+                    print(json.dumps({"success": False, "error": str(req_err)}, ensure_ascii=False), flush=True)
+            return
+
         else:
             response = {"success": False, "error": f"Unknown action: {action}"}
 

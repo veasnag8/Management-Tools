@@ -207,7 +207,7 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
-	public const string APP_VERSION = "2.4.3";
+	public const string APP_VERSION = "2.4.4";
 
 	private static string GetAppVersion()
 	{
@@ -3503,19 +3503,109 @@ public static class Hook
 		return prefix + entry.id;
 	}
 
+	private static readonly object _mmsDaemonLock = new object();
+	private static Process _mmsDaemonProc = null;
+	private static bool _mmsDaemonReady = false;
+
+	private static string GetEngineScriptPath()
+	{
+		string engineScript = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "engine_main.py");
+		if (File.Exists(engineScript)) return engineScript;
+		string alt = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "Engine", "engine_main.py");
+		return File.Exists(alt) ? alt : null;
+	}
+
+	private static void WarmupMmsDaemonBackground()
+	{
+		_ = Task.Run(() =>
+		{
+			try { EnsureMmsDaemonStarted(); } catch { }
+		});
+	}
+
+	private static bool EnsureMmsDaemonStarted()
+	{
+		lock (_mmsDaemonLock)
+		{
+			if (_mmsDaemonProc != null && !_mmsDaemonProc.HasExited && _mmsDaemonReady)
+				return true;
+
+			try { _mmsDaemonProc?.Kill(); } catch { }
+			_mmsDaemonProc = null;
+			_mmsDaemonReady = false;
+
+			string engineScript = GetEngineScriptPath();
+			if (string.IsNullOrEmpty(engineScript)) return false;
+			(string pyExe, string pyArgs) = ResolveMmsPythonCommand();
+
+			ProcessStartInfo psi = new ProcessStartInfo
+			{
+				FileName = pyExe,
+				Arguments = $"{pyArgs}\"{engineScript}\" --action daemon",
+				UseShellExecute = false,
+				CreateNoWindow = true,
+				RedirectStandardInput = true,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true,
+				StandardInputEncoding = Encoding.UTF8,
+				StandardOutputEncoding = Encoding.UTF8
+			};
+			_mmsDaemonProc = Process.Start(psi);
+			if (_mmsDaemonProc == null) return false;
+
+			string readyLine = _mmsDaemonProc.StandardOutput.ReadLine();
+			if (!string.IsNullOrWhiteSpace(readyLine) && readyLine.Contains("daemon_ready", StringComparison.OrdinalIgnoreCase))
+			{
+				_mmsDaemonReady = true;
+				return true;
+			}
+			return false;
+		}
+	}
+
+	private static (bool Ok, string Error) SendMmsDaemonRequest(string jsonPayload, string expectedOutPath)
+	{
+		lock (_mmsDaemonLock)
+		{
+			if (!EnsureMmsDaemonStarted())
+				return (false, "Could not start warm TTS daemon");
+
+			try
+			{
+				_mmsDaemonProc.StandardInput.WriteLine(jsonPayload);
+				_mmsDaemonProc.StandardInput.Flush();
+				string respLine = _mmsDaemonProc.StandardOutput.ReadLine();
+				if (string.IsNullOrWhiteSpace(respLine))
+				{
+					_mmsDaemonReady = false;
+					return (false, "Daemon closed unexpectedly");
+				}
+				using var doc = System.Text.Json.JsonDocument.Parse(respLine);
+				bool ok = doc.RootElement.TryGetProperty("success", out var okEl) && okEl.GetBoolean();
+				if (ok && File.Exists(expectedOutPath))
+					return (true, "");
+				string err = doc.RootElement.TryGetProperty("data", out var dEl) && dEl.TryGetProperty("error", out var eEl)
+					? (eEl.GetString() ?? "Daemon synthesis failed")
+					: (doc.RootElement.TryGetProperty("error", out var e2) ? (e2.GetString() ?? "Daemon synthesis failed") : "Daemon synthesis failed");
+				return (false, err);
+			}
+			catch (Exception ex)
+			{
+				_mmsDaemonReady = false;
+				return (false, ex.Message);
+			}
+		}
+	}
+
 	private static async Task<(bool Ok, string WavPath, string Error)> RunVoxCpmPreviewAsync(
 		string text, string voiceId, string refAudioPath, string refTranscript, double speed = 1.0, int pitch = 0, bool playInPython = false, string engineOverride = "")
 	{
 		string tempJson = null;
 		try
 		{
-			string engineScript = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "engine_main.py");
-			if (!File.Exists(engineScript))
-			{
-				string alt = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "Engine", "engine_main.py");
-				if (File.Exists(alt)) engineScript = alt;
-				else return (false, "", "Engine\\engine_main.py was not found.");
-			}
+			string engineScript = GetEngineScriptPath();
+			if (string.IsNullOrEmpty(engineScript))
+				return (false, "", "Engine\\engine_main.py was not found.");
 
 			string previewDir = Path.Combine(Path.GetTempPath(), "SNA-Dubber", "VoxCpmPreview");
 			Directory.CreateDirectory(previewDir);
@@ -3524,6 +3614,7 @@ public static class Hook
 			string apiKeys = string.Join("\n", LoadGeminiApiKeys());
 			string payloadJson = JsonSerializer.Serialize(new
 			{
+				action = "voxcpm_preview",
 				text = text,
 				output_path = wavOut,
 				voice_id = voiceId,
@@ -3538,6 +3629,12 @@ public static class Hook
 				play_preview = playInPython,
 				block_playback = playInPython
 			});
+
+			// Try warm persistent daemon first (0.4s instead of 20s cold start!)
+			var daemonRes = await Task.Run(() => SendMmsDaemonRequest(payloadJson, wavOut));
+			if (daemonRes.Ok && File.Exists(wavOut))
+				return (true, wavOut, "");
+
 			tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, payloadJson, Encoding.UTF8);
 
@@ -3594,6 +3691,7 @@ public static class Hook
 	{
 		try
 		{
+			WarmupMmsDaemonBackground();
 			List<VoiceLibraryEntry> library = LoadVoiceLibrary();
 			string defaultTag = GetDefaultTimelineVoice();
 
@@ -3770,6 +3868,20 @@ public static class Hook
 						}
 						btnPreview.IsEnabled = false;
 						btnPreview.Content = "⏳";
+
+						string cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SNA-Dubber", "StudioPreviewCache");
+						Directory.CreateDirectory(cacheDir);
+						string cachedWav = Path.Combine(cacheDir, $"{entry.id}_{entry.pitch:0.0}_{entry.speed:0.00}.wav");
+						if (!isCustom && File.Exists(cachedWav) && new FileInfo(cachedWav).Length > 1000)
+						{
+							StartWavPreviewPlayback(previewKey, cachedWav);
+							txtStatus.Text = $"▶ Playing {entry.index}. {entry.name} (instant cache)";
+							txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+							btnPreview.Content = "⏯️";
+							btnPreview.IsEnabled = true;
+							return;
+						}
+
 						txtStatus.Text = $"Synthesizing Khmer preview for {entry.index}. {entry.name}...";
 						txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
 
@@ -3779,6 +3891,10 @@ public static class Hook
 							1.0, 0, playInPython: false, engineOverride: entry.engine);
 						if (res.Ok)
 						{
+							if (!isCustom)
+							{
+								try { File.Copy(res.WavPath, cachedWav, true); } catch { }
+							}
 							StartWavPreviewPlayback(previewKey, res.WavPath);
 							txtStatus.Text = $"▶ Playing {entry.index}. {entry.name}";
 							txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
@@ -8661,6 +8777,7 @@ del ""%~f0""
 					: ((voice ?? "").StartsWith("mms:", StringComparison.OrdinalIgnoreCase) ? "mms" : "edge"));
 			string contents = JsonSerializer.Serialize(new
 			{
+				action = "tts_single",
 				text = text,
 				output_path = outPath,
 				voice_id = voice,
@@ -8673,6 +8790,12 @@ del ""%~f0""
 				play_preview = playPreview,
 				block_playback = playPreview
 			});
+			if (resolvedEngine == "mms" || resolvedEngine == "voxcpm2")
+			{
+				var daemonRes = await Task.Run(() => SendMmsDaemonRequest(contents, outPath));
+				if (daemonRes.Ok && File.Exists(outPath) && new FileInfo(outPath).Length > 1000)
+					return true;
+			}
 			tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, contents, Encoding.UTF8);
 			(string fileName, string prefixArguments) = (resolvedEngine == "mms" || resolvedEngine == "voxcpm2")

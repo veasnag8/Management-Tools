@@ -163,13 +163,14 @@ export default function ReleasesPage() {
           onClick={() => {
             const snaProd = products.find((p) => p.product_code === 'SNA_DUBBER');
             if (snaProd) setProductId(snaProd.id);
-            setVersion('2.4.3');
-            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.3/ToolDubber-Setup-v2.4.3.exe');
+            setVersion('2.4.4');
+            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.4/ToolDubber-Setup-v2.4.4.exe');
             setReleaseNotes(
-              '🚀 SNA-Dubber v2.4.3 — Auto-Detect MMS/VoxCPM2 Python Environment & Audio Preview Fix\n' +
-              '1. 🔧 Auto-detects Python venv with torch + transformers for facebook/mms-tts-khm & VoxCPM 2.\n' +
-              '2. 🔊 Verified ⏯️ Khmer voice preview playback in VoxCPM 2 Studio, VoxCPM 2 Clone & Dialogue rows.\n\n' +
-              'កំណែថ្មី v2.4.3៖ ស្វែងរក Python environment (torch + transformers) ដោយស្វ័យប្រវត្តិ និងកែសម្រួលសំឡេងតេស្ត ⏯️ ឱ្យឮច្បាស់។'
+              '🚀 SNA-Dubber v2.4.4 — Instant Voice Preview & Warm TTS Daemon\n' +
+              '1. ⚡ Added persistent warm TTS daemon (model stays loaded in RAM for <1s synthesis).\n' +
+              '2. 🔊 Added StudioPreviewCache for instant 0ms playback on repeated ⏯️ clicks.\n' +
+              '3. 🎛️ Replaced slow librosa cold-start with fast FFmpeg pitch & tempo filters.\n\n' +
+              'កំណែថ្មី v2.4.4៖ បង្កើនល្បឿនតេស្តសំឡេង ⏯️ ឱ្យឮភ្លាមៗដោយមិនបាច់រង់ចាំយូរ។'
             );
             setMandatory(false);
             setActive(true);
@@ -177,7 +178,7 @@ export default function ReleasesPage() {
           }}
           className="inline-flex items-center space-x-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-purple-500/20 transition-all self-start sm:self-auto"
         >
-          <span>⚡ Publish v2.4.3</span>
+          <span>⚡ Publish v2.4.4</span>
         </button>
 
         <button

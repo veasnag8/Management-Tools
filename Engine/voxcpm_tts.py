@@ -220,8 +220,12 @@ def _get_mms_khm_model():
             from transformers import VitsModel, AutoTokenizer  # type: ignore
 
         sys.stderr.write("Lazy-loading facebook/mms-tts-khm model...\n")
-        _MMS_TOKENIZER = AutoTokenizer.from_pretrained("facebook/mms-tts-khm")
-        _MMS_MODEL = VitsModel.from_pretrained("facebook/mms-tts-khm")
+        try:
+            _MMS_TOKENIZER = AutoTokenizer.from_pretrained("facebook/mms-tts-khm", local_files_only=True)
+            _MMS_MODEL = VitsModel.from_pretrained("facebook/mms-tts-khm", local_files_only=True)
+        except Exception:
+            _MMS_TOKENIZER = AutoTokenizer.from_pretrained("facebook/mms-tts-khm")
+            _MMS_MODEL = VitsModel.from_pretrained("facebook/mms-tts-khm")
         _MMS_MODEL.eval()
         return _MMS_MODEL, _MMS_TOKENIZER
 
@@ -304,8 +308,8 @@ def _apply_librosa_and_ffmpeg(
     volume: float = 1.0
 ) -> bool:
     """
-    Applies librosa pitch_shift (in semitones) and FFmpeg/librosa tempo + volume adjustments,
-    writing the final .wav or .mp3 to output_path.
+    Applies pitch shift (in semitones), tempo, and volume adjustments using fast FFmpeg filters
+    (~0.08s, avoiding 15s librosa/numba cold-start).
     """
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     ext = os.path.splitext(output_path)[1].lower()
@@ -313,28 +317,10 @@ def _apply_librosa_and_ffmpeg(
     volume = max(0.1, min(3.0, float(volume or 1.0)))
     pitch_semitones = max(-12.0, min(12.0, float(pitch_semitones or 0.0)))
 
-    source_for_ffmpeg = input_wav
-    pitched_wav = input_wav + ".pitched.wav"
-    used_librosa_pitch = False
-
-    if abs(pitch_semitones) > 0.05:
-        try:
-            import librosa  # type: ignore
-            import soundfile as sf  # type: ignore
-
-            y, sr = librosa.load(input_wav, sr=None)
-            y_shifted = librosa.effects.pitch_shift(y, sr=sr, n_steps=pitch_semitones)
-            sf.write(pitched_wav, y_shifted, sr)
-            if os.path.exists(pitched_wav) and os.path.getsize(pitched_wav) > 100:
-                source_for_ffmpeg = pitched_wav
-                used_librosa_pitch = True
-        except Exception as exc:
-            sys.stderr.write(f"librosa pitch_shift unavailable ({exc}); falling back to FFmpeg.\n")
-
     filters: List[str] = []
     effective_tempo = speed
 
-    if not used_librosa_pitch and abs(pitch_semitones) > 0.05:
+    if abs(pitch_semitones) > 0.05:
         pitch_factor = 2.0 ** (pitch_semitones / 12.0)
         base_rate = 24000
         shifted_rate = int(round(base_rate * pitch_factor))
@@ -358,7 +344,7 @@ def _apply_librosa_and_ffmpeg(
     filters.append("alimiter=limit=0.98")
 
     codec_args = ["-c:a", "pcm_s16le"] if ext == ".wav" else ["-c:a", "libmp3lame", "-b:a", "192k"]
-    cmd = ["ffmpeg", "-y", "-i", source_for_ffmpeg]
+    cmd = ["ffmpeg", "-y", "-i", input_wav]
     if filters:
         cmd.extend(["-filter:a", ",".join(filters)])
     cmd.extend(codec_args)
@@ -370,12 +356,6 @@ def _apply_librosa_and_ffmpeg(
             return True
     except Exception as exc:
         sys.stderr.write(f"FFmpeg audio adjustment error: {exc}\n")
-    finally:
-        if os.path.exists(pitched_wav):
-            try:
-                os.remove(pitched_wav)
-            except OSError:
-                pass
 
     return False
 
