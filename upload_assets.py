@@ -107,16 +107,22 @@ def upload_asset(release: dict, asset_path: Path, headers: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Publish Tool Dubber release assets.")
+    default_release_dir = r"D:\Project\Release" if Path(r"D:\Project\Release").exists() else r"C:\VEASNA\Release"
     parser.add_argument(
         "--release-dir",
-        default=r"C:\VEASNA\Release",
+        default=default_release_dir,
         help="Directory containing the generated setup EXE and patch ZIP.",
+    )
+    parser.add_argument(
+        "--version",
+        default="",
+        help="Optional release version override (defaults to latest_version in version.json).",
     )
     args = parser.parse_args()
 
     manifest_path = Path(__file__).with_name("version.json")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    version = manifest["latest_version"]
+    version = args.version.strip() or manifest["latest_version"]
     tag = f"v{version}"
     release_dir = Path(args.release_dir)
     assets = [

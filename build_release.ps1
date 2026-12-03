@@ -1,10 +1,15 @@
 param(
-    [string]$AppSourceDir = "C:\VEASNA\Tool Dubber",
-    [string]$OutputDir = "C:\VEASNA\Release",
+    [string]$AppSourceDir = "",
+    [string]$OutputDir = "D:\Project\Release",
     [string]$InnoSetupCompiler = ""
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($AppSourceDir)) {
+    if (Test-Path "C:\VEASNA\Tool Dubber\SnaDubber.exe") { $AppSourceDir = "C:\VEASNA\Tool Dubber" }
+    elseif (Test-Path "D:\Project\SNA-Dubber-v1.0.0\SnaDubber.exe") { $AppSourceDir = "D:\Project\SNA-Dubber-v1.0.0" }
+    else { $AppSourceDir = "C:\VEASNA\Tool Dubber" }
+}
 $projectFile = Join-Path $PSScriptRoot "SnaDubber.UIHook\SnaDubber.UIHook.csproj"
 $engineSource = Join-Path $PSScriptRoot "Engine"
 $manifestPath = Join-Path $PSScriptRoot "version.json"
@@ -46,7 +51,7 @@ if (-not (Test-Path $OutputDir)) {
     New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 }
 
-$stageRoot = Join-Path $env:TEMP "tooldubber-release-v$appVersion-$([guid]::NewGuid().ToString('N'))"
+$stageRoot = Join-Path $OutputDir "_stage-tooldubber-v$appVersion-$([guid]::NewGuid().ToString('N'))"
 $stageApp = Join-Path $stageRoot "app"
 New-Item -ItemType Directory -Path $stageApp -Force | Out-Null
 
@@ -55,13 +60,23 @@ try {
         Where-Object {
             $_.Name -notin @(
                 "Engine",
+                "Decompiled",
+                "DisasmTool",
+                "dnlib_pkg",
+                "Inspector",
+                "SnaDubber.UIHook",
                 "hook.log",
                 "unins000.exe",
                 "unins000.dat",
                 "SnaDubber.dll.orig",
                 "test_tts.json",
                 "test_tts.mp3",
-                "test.mp3"
+                "test.mp3",
+                "app.xaml",
+                "decompiled_mainwindow.xaml",
+                "check_cached_audio.py",
+                "check_db.py",
+                "check_latest_project.py"
             )
         } |
         Copy-Item -Destination $stageApp -Recurse -Force
