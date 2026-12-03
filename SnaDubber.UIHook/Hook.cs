@@ -207,7 +207,7 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
-	public const string APP_VERSION = "2.4.5";
+	public const string APP_VERSION = "2.4.6";
 	private static bool _forceMuteOriginalVideo = false;
 
 	private static string GetAppVersion()
@@ -3765,11 +3765,19 @@ public static class Hook
 				RedirectStandardInput = true,
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
-				StandardInputEncoding = Encoding.UTF8,
+				StandardInputEncoding = new UTF8Encoding(false),
 				StandardOutputEncoding = Encoding.UTF8
 			};
 			_mmsDaemonProc = Process.Start(psi);
 			if (_mmsDaemonProc == null) return false;
+
+			// Drain stderr asynchronously so transformers/tqdm output never deadlocks the pipe
+			_mmsDaemonProc.ErrorDataReceived += (s, ev) =>
+			{
+				if (!string.IsNullOrWhiteSpace(ev.Data))
+					Log("[MMS Daemon] " + ev.Data);
+			};
+			_mmsDaemonProc.BeginErrorReadLine();
 
 			string readyLine = _mmsDaemonProc.StandardOutput.ReadLine();
 			if (!string.IsNullOrWhiteSpace(readyLine) && readyLine.Contains("daemon_ready", StringComparison.OrdinalIgnoreCase))

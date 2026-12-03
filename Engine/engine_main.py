@@ -101,7 +101,8 @@ def main():
             except Exception:
                 pass
 
-    if not payload_data and not sys.stdin.isatty():
+    action = args.action.lower()
+    if action != "daemon" and not payload_data and not sys.stdin.isatty():
         try:
             if hasattr(sys.stdin, "buffer"):
                 raw_stdin = sys.stdin.buffer.read()
@@ -113,7 +114,6 @@ def main():
         except Exception:
             pass
 
-    action = args.action.lower()
     response = {"success": False, "action": action}
 
     try:
@@ -238,6 +238,8 @@ def main():
 
         elif action == "daemon":
             # Persistent warm TTS worker: keeps facebook/mms-tts-khm loaded in RAM across requests
+            os.environ["TQDM_DISABLE"] = "1"
+            os.environ["TRANSFORMERS_VERBOSITY"] = "error"
             from voxcpm_tts import _get_mms_khm_model, synthesize_voxcpm_sentence
             try:
                 _get_mms_khm_model()
@@ -245,7 +247,7 @@ def main():
                 pass
             print(json.dumps({"success": True, "action": "daemon_ready"}, ensure_ascii=False), flush=True)
             for raw_line in sys.stdin:
-                line = raw_line.strip()
+                line = raw_line.lstrip("\ufeff").strip()
                 if not line:
                     continue
                 try:
