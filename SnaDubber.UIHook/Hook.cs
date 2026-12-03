@@ -3231,8 +3231,8 @@ public static class Hook
 			Button voxStudioBtn = new Button
 			{
 				Tag = "VoxCpmStudioButton",
-				Content = "🎙️ VoxCPM 2 Studio",
-				ToolTip = "VoxCPM 2 Voice Studio — Manage character voice cloning profiles & test Khmer previews",
+				Content = "🎙️ MMS-TTS Studio",
+				ToolTip = "Khmer TTS Studio (facebook/mms-tts-khm) — Manage character voice profiles & test Khmer previews",
 				Height = 32.0,
 				MinWidth = 142.0,
 				Margin = new Thickness(6.0, 0.0, 4.0, 0.0),
@@ -3269,10 +3269,10 @@ public static class Hook
 			Action refreshEngineToggleUi = () =>
 			{
 				bool isVox = IsVoxCpmEngineSelected();
-				engineToggleBtn.Content = isVox ? "🎙️ VoxCPM 2 Clone" : "🌐 Edge-TTS Neural";
+				engineToggleBtn.Content = isVox ? "🎙️ MMS-TTS Khmer" : "🌐 Edge-TTS Neural";
 				engineToggleBtn.ToolTip = isVox
-					? "Active TTS Engine: VoxCPM 2 Voice Cloning (Click to switch to Edge-TTS Neural)"
-					: "Active TTS Engine: Edge-TTS Neural (Click to switch to VoxCPM 2 Voice Cloning)";
+					? "Active TTS Engine: facebook/mms-tts-khm (Click to switch to Edge-TTS Neural)"
+					: "Active TTS Engine: Edge-TTS Neural (Click to switch to facebook/mms-tts-khm)";
 				engineToggleBtn.Background = new SolidColorBrush(isVox ? Color.FromRgb(88, 28, 135) : Color.FromRgb(15, 39, 68));
 				engineToggleBtn.BorderBrush = new SolidColorBrush(isVox ? Color.FromRgb(192, 132, 252) : Color.FromRgb(56, 189, 248));
 				engineToggleBtn.Foreground = new SolidColorBrush(isVox ? Color.FromRgb(243, 232, 255) : Color.FromRgb(186, 230, 253));
@@ -3287,7 +3287,7 @@ public static class Hook
 				if (vm != null)
 				{
 					vm.ProjectStatusMessage = nextMode
-						? "Switched TTS Engine to VoxCPM 2 Voice Cloning."
+						? "Switched TTS Engine to facebook/mms-tts-khm."
 						: "Switched TTS Engine to Edge-TTS Neural.";
 				}
 			};
@@ -3552,7 +3552,7 @@ public static class Hook
 			header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 			header.Children.Add(new TextBlock
 			{
-				Text = "🎙️ VoxCPM 2 Voice Studio — Character Voice Profiles",
+				Text = "🎙️ Khmer Voice Studio (facebook/mms-tts-khm)",
 				FontSize = 18,
 				FontWeight = FontWeights.Bold,
 				Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)),
@@ -3873,19 +3873,13 @@ public static class Hook
 				string charName = txtCharName.Text.Trim();
 				if (string.IsNullOrWhiteSpace(sampleText))
 				{
-					txtTestStatus.Text = "Please enter Khmer or Latin text to preview.";
-					return;
-				}
-				if (string.IsNullOrWhiteSpace(refAudio) || !File.Exists(refAudio))
-				{
-					txtTestStatus.Text = "Please select a valid Reference Audio (.wav / .mp3) file first.";
-					txtTestStatus.Foreground = Brushes.OrangeRed;
+					txtTestStatus.Text = "Please enter Khmer text to preview.";
 					return;
 				}
 
 				btnPlayPreview.IsEnabled = false;
 				btnPlayPreview.Content = "⏳ Generating...";
-				txtTestStatus.Text = "Transliterating Khmer & cloning voice with VoxCPM 2 in background...";
+				txtTestStatus.Text = "Synthesizing Khmer audio with facebook/mms-tts-khm in background...";
 				txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
 
 				var res = await RunVoxCpmPreviewAsync(sampleText, charName, refAudio, refText, 1.0, 0, playInPython: true);

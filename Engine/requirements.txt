@@ -1,6 +1,8 @@
 edge-tts>=7.3.1
 google-genai>=1.0.0
-voxcpm
+transformers>=4.33.0
+torch
+scipy
 soundfile
 pydub
 pygame

@@ -1,25 +1,23 @@
 """
-SNA-Dubber Engine: VoxCPM 2 Voice Cloning & Khmer Phonetic Bridge Module
-Lazy-loads VoxCPM.from_pretrained("openbmb/VoxCPM-2") only when needed.
-Transliterates Khmer text into accurate phonetic Latin spelling via Gemini (gemini-2.5-flash)
-before zero-shot voice cloning, applies PITCH / VOICE SPEED / duration-fitting via FFmpeg/pydub,
-and supports background preview playback via pygame.mixer or winsound.
+SNA-Dubber Engine: Facebook MMS-TTS Khmer (facebook/mms-tts-khm) Module
+Lazy-loads VitsModel.from_pretrained("facebook/mms-tts-khm") and AutoTokenizer
+only when needed. Synthesizes native Khmer text directly without external transliteration,
+applies PITCH / VOICE SPEED / duration-fitting via FFmpeg/pydub, and supports background
+preview playback via pygame.mixer or winsound.
 """
 
 import os
-import re
 import sys
 import json
 import time
 import threading
 import subprocess
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
-_VOXCPM_LOCK = threading.Lock()
-_VOXCPM_MODEL = None
+_MMS_LOCK = threading.Lock()
+_MMS_MODEL = None
+_MMS_TOKENIZER = None
 _PYGAME_INITIALIZED = False
-
-KHMER_CHAR_RE = re.compile(r"[\u1780-\u17FF]")
 
 
 def get_default_profiles_path() -> str:
@@ -58,16 +56,8 @@ def resolve_voice_profile(
     ref_audio_path: str = "",
     ref_transcript: str = "",
     profiles_path: Optional[str] = None
-) -> Optional[Dict[str, Any]]:
-    """Resolves a voice identifier (profile id or character name) to a VoxCPM 2 profile."""
-    if ref_audio_path and os.path.exists(ref_audio_path):
-        return {
-            "id": voice_id or "custom",
-            "name": voice_id or "Custom",
-            "ref_audio_path": ref_audio_path,
-            "ref_transcript": ref_transcript or "",
-        }
-
+) -> Dict[str, Any]:
+    """Resolves a voice identifier (profile id or character name) to a Character Voice Profile."""
     key = (voice_id or "").strip()
     if key.lower().startswith("voxcpm:"):
         key = key[7:].strip()
@@ -79,91 +69,49 @@ def resolve_voice_profile(
         if key and (pid.lower() == key.lower() or pname.lower() == key.lower()):
             return prof
 
-    # If a specific profile wasn't matched, return the first valid profile if key is empty/generic
-    if not key or key.lower() in ("default", "voxcpm"):
-        for prof in profiles:
-            if prof.get("ref_audio_path") and os.path.exists(prof["ref_audio_path"]):
-                return prof
-    return None
+    return {
+        "id": key or "default",
+        "name": key or "Khmer MMS Default",
+        "ref_audio_path": ref_audio_path or "",
+        "ref_transcript": ref_transcript or "",
+    }
 
 
-def _get_voxcpm_model():
-    """Lazy-loads VoxCPM.from_pretrained('openbmb/VoxCPM-2') once per process."""
-    global _VOXCPM_MODEL
-    if _VOXCPM_MODEL is not None:
-        return _VOXCPM_MODEL
+def _infer_character_pitch_offset(profile_name: str, pitch_hz: int) -> int:
+    """Applies a subtle character pitch offset when the user hasn't set a manual pitch."""
+    if pitch_hz != 0:
+        return pitch_hz
+    low = (profile_name or "").strip().lower()
+    if any(k in low for k in ("heroine", "female", "srey", "woman", "girl")):
+        return 14
+    if any(k in low for k in ("villain", "boss", "dark", "demon")):
+        return -10
+    if any(k in low for k in ("hero", "male", "boy", "man")):
+        return -3
+    return 0
 
-    with _VOXCPM_LOCK:
-        if _VOXCPM_MODEL is not None:
-            return _VOXCPM_MODEL
+
+def _get_mms_khm_model():
+    """Lazy-loads facebook/mms-tts-khm (VitsModel + AutoTokenizer) once per process."""
+    global _MMS_MODEL, _MMS_TOKENIZER
+    if _MMS_MODEL is not None and _MMS_TOKENIZER is not None:
+        return _MMS_MODEL, _MMS_TOKENIZER
+
+    with _MMS_LOCK:
+        if _MMS_MODEL is not None and _MMS_TOKENIZER is not None:
+            return _MMS_MODEL, _MMS_TOKENIZER
         try:
-            from voxcpm import VoxCPM  # type: ignore
+            from transformers import VitsModel, AutoTokenizer  # type: ignore
         except ImportError as exc:
             raise RuntimeError(
-                "VoxCPM package is not installed. Install with: pip install voxcpm"
+                "transformers is not installed. Install with: pip install transformers torch scipy"
             ) from exc
 
-        sys.stderr.write("Lazy-loading VoxCPM 2 model (openbmb/VoxCPM-2)...\n")
-        _VOXCPM_MODEL = VoxCPM.from_pretrained("openbmb/VoxCPM-2")
-        return _VOXCPM_MODEL
-
-
-def transliterate_khmer_to_phonetic(
-    text: str,
-    api_keys: Any = "",
-    model_name: str = "gemini-2.5-flash"
-) -> str:
-    """
-    Converts Khmer text into accurate phonetic Latin spelling using Gemini (gemini-2.5-flash)
-    so VoxCPM 2 can pronounce Khmer dialogue naturally.
-    """
-    clean_text = (text or "").strip()
-    if not clean_text or not KHMER_CHAR_RE.search(clean_text):
-        return clean_text
-
-    try:
-        from google import genai
-        from translator import parse_api_keys, GeminiKeyPool
-
-        keys = parse_api_keys(api_keys)
-        if not keys:
-            sys.stderr.write("No Gemini API key found for Khmer phonetic bridge; using original text.\n")
-            return clean_text
-
-        pool = GeminiKeyPool(keys)
-        prompt = (
-            "Transliterate the following Khmer dialogue into accurate, natural phonetic Latin/English "
-            "syllables so a multilingual TTS model can pronounce it clearly in Khmer. "
-            "Preserve punctuation, pauses, and tone. Output ONLY the phonetic Latin text with no explanation.\n\n"
-            f"Khmer: {clean_text}"
-        )
-
-        for _ in range(len(keys)):
-            key = pool.get_next_key()
-            if not key:
-                break
-            try:
-                client = genai.Client(api_key=key)
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                )
-                phonetic = (getattr(resp, "text", None) or "").strip()
-                if phonetic:
-                    # Strip accidental quotes or markdown wrappers
-                    phonetic = phonetic.strip("`\"' \n")
-                    return phonetic
-            except Exception as err:
-                err_str = str(err).lower()
-                if "429" in err_str or "quota" in err_str or "exhausted" in err_str:
-                    pool.mark_exhausted(key)
-                    continue
-                sys.stderr.write(f"Gemini phonetic bridge error: {err}\n")
-                break
-    except Exception as exc:
-        sys.stderr.write(f"Khmer phonetic bridge unavailable: {exc}\n")
-
-    return clean_text
+        sys.stderr.write("Lazy-loading facebook/mms-tts-khm model...\n")
+        _MMS_TOKENIZER = AutoTokenizer.from_pretrained("facebook/mms-tts-khm")
+        _MMS_MODEL = VitsModel.from_pretrained("facebook/mms-tts-khm")
+        _MMS_MODEL.eval()
+        return _MMS_MODEL, _MMS_TOKENIZER
 
 
 def _apply_audio_adjustments(
@@ -180,17 +128,13 @@ def _apply_audio_adjustments(
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     ext = os.path.splitext(output_path)[1].lower()
 
-    # Clamp parameters to safe studio ranges
     speed = max(0.5, min(2.0, float(speed or 1.0)))
     volume = max(0.1, min(3.0, float(volume or 1.0)))
     pitch_hz = max(-50, min(50, int(pitch_hz or 0)))
 
-    # Convert pitch_hz (-50..+50) into a subtle pitch factor (approx +/- 25%)
     pitch_factor = 1.0 + (pitch_hz / 200.0)
     pitch_factor = max(0.75, min(1.35, pitch_factor))
 
-    # Build FFmpeg filter chain:
-    # 1. Pitch shift via asetrate + aresample, then compensate tempo with atempo
     filters: List[str] = []
     effective_tempo = speed
 
@@ -202,7 +146,6 @@ def _apply_audio_adjustments(
         filters.append(f"aresample={base_rate}")
         effective_tempo = speed / pitch_factor
 
-    # Chain atempo filters (FFmpeg atempo supports 0.5..2.0 per stage)
     t = effective_tempo
     while t > 2.0:
         filters.append("atempo=2.0")
@@ -231,7 +174,6 @@ def _apply_audio_adjustments(
     except Exception as exc:
         sys.stderr.write(f"FFmpeg audio adjustment error: {exc}\n")
 
-    # Pydub fallback if FFmpeg failed
     try:
         from pydub import AudioSegment  # type: ignore
 
@@ -260,7 +202,6 @@ def play_preview_async(wav_path: str, block: bool = False) -> bool:
 
     def _worker():
         global _PYGAME_INITIALIZED
-        # 1. Try pygame.mixer
         try:
             import pygame  # type: ignore
 
@@ -275,7 +216,6 @@ def play_preview_async(wav_path: str, block: bool = False) -> bool:
         except Exception:
             pass
 
-        # 2. Fallback to Windows built-in winsound
         try:
             import winsound
 
@@ -306,7 +246,7 @@ def synthesize_voxcpm_sentence(
     profiles_path: Optional[str] = None
 ) -> Dict[str, Any]:
     """
-    Synthesizes a single line using VoxCPM 2 zero-shot voice cloning + Khmer phonetic bridge.
+    Synthesizes a single Khmer sentence using facebook/mms-tts-khm.
     """
     clean_text = (text or "").strip()
     if not clean_text:
@@ -318,37 +258,29 @@ def synthesize_voxcpm_sentence(
         ref_transcript=ref_transcript,
         profiles_path=profiles_path,
     )
-    if not profile or not profile.get("ref_audio_path") or not os.path.exists(profile["ref_audio_path"]):
-        return {
-            "success": False,
-            "error": f"VoxCPM 2 voice profile '{voice_id}' has no valid reference audio (.wav/.mp3)."
-        }
-
-    # Transliterate Khmer text to phonetic Latin spelling via Gemini 2.5 Flash
-    phonetic_text = transliterate_khmer_to_phonetic(clean_text, api_keys=api_keys)
+    effective_pitch = _infer_character_pitch_offset(profile.get("name") or voice_id, pitch_hz)
 
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    raw_wav = output_path + ".voxcpm_raw.wav"
+    raw_wav = output_path + ".mms_raw.wav"
 
     try:
-        model = _get_voxcpm_model()
+        import torch  # type: ignore
         import soundfile as sf  # type: ignore
 
-        wav_tensor = model.generate(
-            text=phonetic_text,
-            prompt_wav_path=profile["ref_audio_path"],
-            prompt_text=profile.get("ref_transcript") or None,
-            cfg_value=2.0,
-            inference_timesteps=10,
-            normalize=True,
-            denoise=False,
-        )
+        model, tokenizer = _get_mms_khm_model()
+        inputs = tokenizer(clean_text, return_tensors="pt")
 
-        sample_rate = getattr(getattr(model, "tts_model", None), "sample_rate", 44100) or 44100
-        sf.write(raw_wav, wav_tensor, sample_rate)
+        with torch.no_grad():
+            waveform = model(**inputs).waveform
 
-        if not _apply_audio_adjustments(raw_wav, output_path, speed=speed, volume=volume, pitch_hz=pitch_hz):
-            return {"success": False, "error": "Failed to apply pitch/speed adjustments to VoxCPM 2 output"}
+        audio_np = waveform.squeeze().cpu().numpy()
+        sample_rate = getattr(getattr(model, "config", None), "sampling_rate", 16000) or 16000
+        sf.write(raw_wav, audio_np, sample_rate)
+
+        if not _apply_audio_adjustments(
+            raw_wav, output_path, speed=speed, volume=volume, pitch_hz=effective_pitch
+        ):
+            return {"success": False, "error": "Failed to apply pitch/speed adjustments to facebook/mms-tts-khm output"}
 
         if max_duration_ms > 0:
             from dubbing_tts import auto_fit_duration
@@ -360,16 +292,17 @@ def synthesize_voxcpm_sentence(
         duration_ms = get_audio_duration_ms(output_path)
         return {
             "success": True,
-            "engine": "voxcpm",
+            "engine": "mms-tts-khm",
+            "model": "facebook/mms-tts-khm",
             "output_path": output_path,
             "voice": profile.get("name") or voice_id,
-            "phonetic_text": phonetic_text,
             "duration_ms": duration_ms,
         }
     except Exception as exc:
         return {
             "success": False,
-            "engine": "voxcpm",
+            "engine": "mms-tts-khm",
+            "model": "facebook/mms-tts-khm",
             "error": str(exc),
         }
     finally:
