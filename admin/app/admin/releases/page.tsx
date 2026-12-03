@@ -163,14 +163,14 @@ export default function ReleasesPage() {
           onClick={() => {
             const snaProd = products.find((p) => p.product_code === 'SNA_DUBBER');
             if (snaProd) setProductId(snaProd.id);
-            setVersion('2.4.4');
-            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.4/ToolDubber-Setup-v2.4.4.exe');
+            setVersion('2.4.5');
+            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.5/ToolDubber-Setup-v2.4.5.exe');
             setReleaseNotes(
-              '🚀 SNA-Dubber v2.4.4 — Instant Voice Preview & Warm TTS Daemon\n' +
-              '1. ⚡ Added persistent warm TTS daemon (model stays loaded in RAM for <1s synthesis).\n' +
-              '2. 🔊 Added StudioPreviewCache for instant 0ms playback on repeated ⏯️ clicks.\n' +
-              '3. 🎛️ Replaced slow librosa cold-start with fast FFmpeg pitch & tempo filters.\n\n' +
-              'កំណែថ្មី v2.4.4៖ បង្កើនល្បឿនតេស្តសំឡេង ⏯️ ឱ្យឮភ្លាមៗដោយមិនបាច់រង់ចាំយូរ។'
+              '🚀 SNA-Dubber v2.4.5 — Option 2: Import SRT + Mute Original Video → Generate Voice\n' +
+              '1. 📄 Added Option 2 (Import SRT → Voice) alongside Option 1 (existing auto transcribe/translate).\n' +
+              '2. 🔇 Added Mute Original Video toggle (បិទសំឡេងដើមពី Video) — auto-enabled on SRT import.\n' +
+              '3. 🎙️ Preserves exact SRT timestamps and generates Khmer voice using your selected Voice Library preset.\n\n' +
+              'កំណែថ្មី v2.4.5៖ បន្ថែមជម្រើសទី២ Import .srt រួចបិទសំឡេងដើមពី Video (Mute) និងបង្កើតសំឡេងខ្មែរដោយស្វ័យប្រវត្តិ។'
             );
             setMandatory(false);
             setActive(true);
@@ -178,7 +178,7 @@ export default function ReleasesPage() {
           }}
           className="inline-flex items-center space-x-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-purple-500/20 transition-all self-start sm:self-auto"
         >
-          <span>⚡ Publish v2.4.4</span>
+          <span>⚡ Publish v2.4.5</span>
         </button>
 
         <button

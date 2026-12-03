@@ -207,7 +207,8 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
-	public const string APP_VERSION = "2.4.4";
+	public const string APP_VERSION = "2.4.5";
+	private static bool _forceMuteOriginalVideo = false;
 
 	private static string GetAppVersion()
 	{
@@ -2137,7 +2138,17 @@ public static class Hook
 			if (vm.AudioMix != null)
 			{
 				bool hasRealBgm = !string.IsNullOrEmpty(vm.AudioMix.BgmTrackPath) && File.Exists(vm.AudioMix.BgmTrackPath) && !vm.AudioMix.IsBgmMuted;
-				if (hasRealBgm)
+				if (_forceMuteOriginalVideo)
+				{
+					vm.AudioMix.IsOriginalMuted = true;
+					vm.AudioMix.OriginalAudioVolume = 0.0;
+					if (!hasRealBgm)
+					{
+						vm.AudioMix.IsBgmMuted = true;
+						vm.AudioMix.BgmVolume = 0.0;
+					}
+				}
+				else if (hasRealBgm)
 				{
 					vm.AudioMix.IsBgmMuted = false;
 					vm.AudioMix.BgmVolume = 0.32;
@@ -3222,10 +3233,12 @@ public static class Hook
 			int idx = settingsBtn != null ? targetHost.Children.IndexOf(settingsBtn) : targetHost.Children.Count;
 			targetHost.Children.Insert(Math.Min(targetHost.Children.Count, Math.Max(0, idx)), updateBtn);
 
-			// Inject Left Top Button (VoxCPM 2 Studio) & Right Top Button (VoxCPM 2 Clone)
+			// Inject Left Top Button (VoxCPM 2 Studio), Right Top Button (VoxCPM 2 Clone), & Option 2 (Import SRT -> Voice + Mute Original)
 			foreach (Button oldVoxBtn in targetHost.Children.OfType<Button>().Where(b =>
 				(b.Tag as string) == "VoxCpmStudioButton" ||
 				(b.Tag as string) == "VoxCpmCloneButton" ||
+				(b.Tag as string) == "ImportSrtToVoiceButton" ||
+				(b.Tag as string) == "MuteOriginalVideoToggleButton" ||
 				(b.Tag as string) == "TtsEngineToggleButton").ToList())
 			{
 				targetHost.Children.Remove(oldVoxBtn);
@@ -3279,9 +3292,77 @@ public static class Hook
 				hoverBorder: new SolidColorBrush(Color.FromRgb(125, 211, 252)));
 			voxCloneBtn.Click += (s, e) => ShowVoxCpmCloneDialog(window, vm);
 
+			Button muteOrigBtn = new Button
+			{
+				Tag = "MuteOriginalVideoToggleButton",
+				Height = 32.0,
+				MinWidth = 122.0,
+				Margin = new Thickness(4.0, 0.0, 4.0, 0.0),
+				Cursor = Cursors.Hand,
+				BorderThickness = new Thickness(1.0),
+				FontWeight = FontWeights.SemiBold,
+				FontSize = 11.0,
+				Padding = new Thickness(9.0, 4.0, 9.0, 4.0),
+				VerticalAlignment = VerticalAlignment.Center
+			};
+			SetControlCornerRadius(muteOrigBtn, 8);
+			Action refreshMuteOrigUi = () =>
+			{
+				muteOrigBtn.Content = _forceMuteOriginalVideo ? "🔇 Mute Orig: ON" : "🔊 Orig Audio: ON";
+				muteOrigBtn.ToolTip = _forceMuteOriginalVideo
+					? "Original video audio is MUTED (បិទសំឡេងដើមពី Video) on export"
+					: "Original video audio is kept at 22% background (Option 1 default). Click to Mute";
+				muteOrigBtn.Background = new SolidColorBrush(_forceMuteOriginalVideo ? Color.FromRgb(127, 29, 29) : Color.FromRgb(30, 41, 59));
+				muteOrigBtn.BorderBrush = new SolidColorBrush(_forceMuteOriginalVideo ? Color.FromRgb(239, 68, 68) : Color.FromRgb(71, 85, 105));
+				muteOrigBtn.Foreground = new SolidColorBrush(_forceMuteOriginalVideo ? Color.FromRgb(254, 202, 202) : Color.FromRgb(226, 232, 240));
+			};
+			refreshMuteOrigUi();
+			muteOrigBtn.Click += (s, e) =>
+			{
+				_forceMuteOriginalVideo = !_forceMuteOriginalVideo;
+				if (vm?.AudioMix != null)
+				{
+					vm.AudioMix.IsOriginalMuted = _forceMuteOriginalVideo;
+					vm.AudioMix.OriginalAudioVolume = _forceMuteOriginalVideo ? 0.0 : 0.22;
+				}
+				refreshMuteOrigUi();
+				if (vm != null)
+				{
+					vm.ProjectStatusMessage = _forceMuteOriginalVideo
+						? "🔇 Muted original video audio (បិទសំឡេងដើមពី Video) for export."
+						: "🔊 Restored original video background audio (22%).";
+				}
+			};
+
+			Button importSrtBtn = new Button
+			{
+				Tag = "ImportSrtToVoiceButton",
+				Content = "📄 Import SRT → Voice",
+				ToolTip = "Option 2: Import .srt file, Mute original video audio, and Generate Khmer voice for all lines",
+				Height = 32.0,
+				MinWidth = 148.0,
+				Margin = new Thickness(4.0, 0.0, 4.0, 0.0),
+				Cursor = Cursors.Hand,
+				Background = new SolidColorBrush(Color.FromRgb(6, 78, 59)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(16, 185, 129)),
+				BorderThickness = new Thickness(1.0),
+				Foreground = new SolidColorBrush(Color.FromRgb(167, 243, 208)),
+				FontWeight = FontWeights.Bold,
+				FontSize = 11.5,
+				Padding = new Thickness(10.0, 4.0, 10.0, 4.0),
+				VerticalAlignment = VerticalAlignment.Center
+			};
+			SetControlCornerRadius(importSrtBtn, 8);
+			AttachModernHover(importSrtBtn,
+				hoverBackground: new SolidColorBrush(Color.FromRgb(5, 150, 105)),
+				hoverBorder: new SolidColorBrush(Color.FromRgb(52, 211, 153)));
+			importSrtBtn.Click += async (s, e) => await ImportSrtAndGenerateVoiceAsync(window, vm, refreshMuteOrigUi);
+
 			int updateIdx = targetHost.Children.IndexOf(updateBtn);
 			targetHost.Children.Insert(Math.Max(0, updateIdx), voxStudioBtn);
 			targetHost.Children.Insert(Math.Max(0, updateIdx + 1), voxCloneBtn);
+			targetHost.Children.Insert(Math.Max(0, updateIdx + 2), importSrtBtn);
+			targetHost.Children.Insert(Math.Max(0, updateIdx + 3), muteOrigBtn);
 
 			foreach (Button oldGeminiButton in targetHost.Children.OfType<Button>().Where(b => (b.Tag as string) == "GeminiKeysPoolButton" ).ToList())
 			{
@@ -3316,6 +3397,143 @@ public static class Hook
 		catch (Exception ex)
 		{
 			Log("WireAutoUpdateCenterTool error: " + ex.Message);
+		}
+	}
+
+	private static int ParseSrtTimestampMs(string ts)
+	{
+		if (string.IsNullOrWhiteSpace(ts)) return 0;
+		string clean = ts.Trim().Replace(',', '.');
+		if (TimeSpan.TryParseExact(clean, new[] { @"hh\:mm\:ss\.fff", @"hh\:mm\:ss\.ff", @"hh\:mm\:ss", @"h\:mm\:ss\.fff" }, CultureInfo.InvariantCulture, out TimeSpan span))
+			return Math.Max(0, (int)Math.Round(span.TotalMilliseconds));
+		if (TimeSpan.TryParse(clean, CultureInfo.InvariantCulture, out TimeSpan fallback))
+			return Math.Max(0, (int)Math.Round(fallback.TotalMilliseconds));
+		return 0;
+	}
+
+	private static List<DialogueLine> ParseSrtFileToDialogueLines(string srtPath, string defaultVoice)
+	{
+		var lines = new List<DialogueLine>();
+		string raw = File.ReadAllText(srtPath, Encoding.UTF8);
+		string normalized = raw.Replace("\r\n", "\n").Replace("\r", "\n");
+		string[] blocks = normalized.Split(new[] { "\n\n" }, StringSplitOptions.RemoveEmptyEntries);
+		int idxCounter = 1;
+
+		foreach (string block in blocks)
+		{
+			string[] rowLines = block.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+			if (rowLines.Length == 0) continue;
+
+			int timeLineIdx = -1;
+			for (int i = 0; i < Math.Min(2, rowLines.Length); i++)
+			{
+				if (rowLines[i].Contains("-->")) { timeLineIdx = i; break; }
+			}
+			if (timeLineIdx < 0) continue;
+
+			string[] parts = rowLines[timeLineIdx].Split(new[] { "-->" }, StringSplitOptions.None);
+			if (parts.Length < 2) continue;
+
+			int startMs = ParseSrtTimestampMs(parts[0]);
+			string endPart = parts[1].Trim().Split(' ')[0];
+			int endMs = Math.Max(startMs + 200, ParseSrtTimestampMs(endPart));
+
+			string text = string.Join(" ", rowLines.Skip(timeLineIdx + 1).Select(r => r.Trim())).Trim();
+			if (string.IsNullOrWhiteSpace(text)) continue;
+
+			lines.Add(new DialogueLine
+			{
+				Index = idxCounter++,
+				StartMs = startMs,
+				EndMs = endMs,
+				StartTime = TimeSpan.FromMilliseconds(startMs).ToString(@"hh\:mm\:ss\,fff"),
+				EndTime = TimeSpan.FromMilliseconds(endMs).ToString(@"hh\:mm\:ss\,fff"),
+				CorrectedKhmer = text,
+				DraftKhmer = text,
+				VoiceProfile = defaultVoice,
+				Volume = 1.0,
+				Speed = 1.0,
+				Pitch = 0
+			});
+		}
+		return lines;
+	}
+
+	private static async Task ImportSrtAndGenerateVoiceAsync(Window window, MainViewModel vm, Action refreshMuteOrigUi)
+	{
+		try
+		{
+			if (vm == null)
+			{
+				MessageBox.Show(window, "Please open or create a project first.", "Import SRT", MessageBoxButton.OK, MessageBoxImage.Information);
+				return;
+			}
+			if (vm.IsBusy)
+			{
+				MessageBox.Show(window, "Another task is currently running. Please wait.", "Import SRT", MessageBoxButton.OK, MessageBoxImage.Information);
+				return;
+			}
+
+			var ofd = new Microsoft.Win32.OpenFileDialog
+			{
+				Title = "Option 2: Import .SRT Subtitle File → Mute Original Video & Generate Voice",
+				Filter = "SubRip Subtitle (*.srt)|*.srt|All Files (*.*)|*.*"
+			};
+			if (ofd.ShowDialog(window) != true) return;
+
+			string defaultVoice = GetDefaultTimelineVoice();
+			var imported = ParseSrtFileToDialogueLines(ofd.FileName, defaultVoice);
+			if (imported.Count == 0)
+			{
+				MessageBox.Show(window, "No valid subtitle lines were found in the selected .srt file.", "Import SRT", MessageBoxButton.OK, MessageBoxImage.Warning);
+				return;
+			}
+
+			// Option 2: Mute original video audio (បិទសំឡេងដើមពី Video)
+			_forceMuteOriginalVideo = true;
+			if (vm.AudioMix != null)
+			{
+				vm.AudioMix.IsOriginalMuted = true;
+				vm.AudioMix.OriginalAudioVolume = 0.0;
+				vm.AudioMix.IsKhmerMuted = false;
+				vm.AudioMix.KhmerDubVolume = 3.0;
+			}
+			refreshMuteOrigUi?.Invoke();
+
+			if (vm.DialogueLines != null)
+			{
+				vm.DialogueLines.Clear();
+				foreach (var dl in imported)
+					vm.DialogueLines.Add(dl);
+				vm.SelectedDialogueLine = vm.DialogueLines.FirstOrDefault();
+			}
+
+			RefreshAllDialogueVoiceDropdowns(window, vm);
+			UpdateTimelineBar(window);
+
+			vm.IsBusy = true;
+			_cancelRequested = false;
+			vm.ProjectStatusMessage = $"📄 Imported {imported.Count} SRT lines & muted original video. Generating voice (0/{imported.Count})...";
+
+			int doneCount = await SynthesizeDialogueLinesConcurrentlyAsync(vm, imported, (line, done, total) =>
+			{
+				window?.Dispatcher.BeginInvoke((Action)(() =>
+				{
+					vm.ProjectStatusMessage = $"🎙️ Generating SRT voice ({done}/{total})...";
+				}));
+			});
+
+			vm.ProjectStatusMessage = $"✓ Option 2 complete: Imported {imported.Count} SRT lines, muted original video, and generated {doneCount}/{imported.Count} voice clips.";
+		}
+		catch (Exception ex)
+		{
+			Log("ImportSrtAndGenerateVoiceAsync error: " + ex.Message);
+			if (vm != null)
+				vm.ProjectStatusMessage = "Import SRT error: " + ex.Message;
+		}
+		finally
+		{
+			if (vm != null) vm.IsBusy = false;
 		}
 	}
 
