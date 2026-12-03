@@ -1,13 +1,17 @@
 {
-    "product":  "SNA_DUBBER",
-    "has_update":  true,
-    "latest_version":  "2.3.3",
-    "download_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.3/ToolDubber-Setup-v2.3.3.exe",
-    "patch_url":  "https://github.com/veasnag8/Management-Tools/releases/download/v2.3.3/ToolDubber-Patch-v2.3.3.zip",
-    "patch_sha256":  "8db4fd71f204aaef0bd9b112667664affa235147ecf1ef1589bf85c006d896fd",
-    "patch_size_bytes":  1809226,
-    "min_patch_version":  "2.0.0",
-    "release_notes":  "Version 2.3.3: Speeds up only dialogue audio that exceeds the available time before the next line, keeps normal-speed speech unchanged, preserves complete sentences without moving their original start times, and restores the Save Update button\u0027s original color when processing finishes.",
-    "sha256":  "fe39328e2f05086c4891df4ef42a0344e6d67f7f208c315c41e58897fb63d342",
-    "mandatory":  false
+    "product": "SNA_DUBBER",
+    "has_update": true,
+    "latest_version": "2.4.0",
+    "version": "2.4.0",
+    "download_url": "https://github.com/veasnag8/Management-Tools/releases/download/v2.4.0/ToolDubber-Setup-v2.4.0.exe",
+    "patch_url": "https://github.com/veasnag8/Management-Tools/releases/download/v2.4.0/ToolDubber-Patch-v2.4.0.zip",
+    "patch_sha256": "",
+    "patch_size_bytes": 0,
+    "min_patch_version": "2.0.0",
+    "release_notes": "Version 2.4.0: VoxCPM 2 Voice Studio (voice_profiles.json & Test Voice preview), Engine Toggle (Edge-TTS Neural vs VoxCPM 2 Clone), Character-to-Voice Assignment with Bulk-Assign & Single-Line Preview (▶️), Khmer Phonetic Bridge (gemini-2.5-flash), and Auto Update Center (/api/updates/check).\n\nកំណែថ្មី v2.4.0៖ បន្ថែម VoxCPM 2 Voice Studio, ការកំណត់សំឡេងតួអង្គតាមបន្ទាត់នីមួយៗ, ប៊ូតុងតេស្តសំឡេង (▶️) និង Auto Update Center ជំនាន់ថ្មី។",
+    "changelog": "Version 2.4.0: VoxCPM 2 Voice Studio (voice_profiles.json & Test Voice preview), Engine Toggle (Edge-TTS Neural vs VoxCPM 2 Clone), Character-to-Voice Assignment with Bulk-Assign & Single-Line Preview (▶️), Khmer Phonetic Bridge (gemini-2.5-flash), and Auto Update Center (/api/updates/check).\n\nកំណែថ្មី v2.4.0៖ បន្ថែម VoxCPM 2 Voice Studio, ការកំណត់សំឡេងតួអង្គតាមបន្ទាត់នីមួយៗ, ប៊ូតុងតេស្តសំឡេង (▶️) និង Auto Update Center ជំនាន់ថ្មី។",
+    "sha256": "",
+    "sha256_hash": "",
+    "mandatory": false,
+    "force_update": false
 }

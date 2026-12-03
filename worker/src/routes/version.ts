@@ -18,11 +18,12 @@ function compareVersions(v1: string, v2: string): number {
 
 export async function handleVersion(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
-  const product = url.searchParams.get('product');
+  const rawProduct = url.searchParams.get('product') || url.searchParams.get('app');
+  const product = rawProduct ? rawProduct.trim().replace(/-/g, '_').toUpperCase() : null;
   const currentVersion = url.searchParams.get('current_version') || '1.0.0';
 
   if (!product) {
-    return errorResponse('INVALID_REQUEST', 'Query parameter "product" is required.', 400);
+    return errorResponse('INVALID_REQUEST', 'Query parameter "product" or "app" is required.', 400);
   }
 
   try {
@@ -30,7 +31,13 @@ export async function handleVersion(request: Request, env: Env): Promise<Respons
     const updateService = new UpdateService(supabase, env);
     const result = await updateService.checkVersion(product, currentVersion);
     if (result.success && result.data) {
-      return jsonResponse(result.data, { status: 200 });
+      return jsonResponse({
+        ...result.data,
+        version: result.data.latest_version,
+        sha256_hash: result.data.sha256,
+        changelog: result.data.release_notes,
+        force_update: result.data.mandatory,
+      }, { status: 200 });
     }
   } catch {
     // Fallback to GitHub raw version.json when Supabase env vars are missing or unreachable
@@ -45,14 +52,20 @@ export async function handleVersion(request: Request, env: Env): Promise<Respons
       const ghData = await ghResp.json() as any;
       const latestVersion = ghData.latest_version || currentVersion;
       const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
-      const responseData: VersionResponseData = {
+      const changelog = ghData.release_notes || 'Performance enhancements and bug fixes.';
+      const forceUpdate = Boolean(ghData.mandatory || ghData.force_update);
+      const responseData: VersionResponseData & Record<string, any> = {
         product_code: ghData.product || product.toUpperCase(),
         current_version: currentVersion,
         latest_version: latestVersion,
+        version: latestVersion,
         download_url: ghData.download_url || null,
-        release_notes: ghData.release_notes || 'Performance enhancements and bug fixes.',
+        release_notes: changelog,
+        changelog,
         sha256: ghData.sha256 || null,
-        mandatory: Boolean(ghData.mandatory),
+        sha256_hash: ghData.sha256 || null,
+        mandatory: forceUpdate,
+        force_update: forceUpdate,
         has_update: hasUpdate
       };
       return jsonResponse(responseData, { status: 200 });

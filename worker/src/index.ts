@@ -46,6 +46,7 @@ router.post('/v1/deactivate', (request: Request, env: Env) => handleDeactivate(r
 router.post('/v1/reset-device', (request: Request, env: Env) => handleResetDevice(request, env));
 router.post('/v1/telemetry', (request: Request, env: Env) => handleTelemetry(request, env));
 router.get('/v1/version', (request: Request, env: Env) => handleVersion(request, env));
+router.get('/api/updates/check', (request: Request, env: Env) => handleVersion(request, env));
 
 // 404 handler
 router.all('*', () => {

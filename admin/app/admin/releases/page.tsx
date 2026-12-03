@@ -95,6 +95,28 @@ export default function ReleasesPage() {
         })
         .eq('id', productId);
 
+      // Sync to app_updates table if available
+      const selectedProduct = products.find((p) => p.id === productId);
+      if (selectedProduct) {
+        try {
+          await supabase.from('app_updates').upsert(
+            {
+              product_code: selectedProduct.product_code,
+              version: version.trim(),
+              download_url: downloadUrl.trim() || '',
+              release_notes: releaseNotes.trim() || null,
+              checksum_sha256: sha256.trim() || null,
+              is_mandatory: mandatory,
+              status: active ? 'published' : 'draft',
+              published_at: new Date().toISOString(),
+            },
+            { onConflict: 'product_code,version' }
+          );
+        } catch {
+          // Ignore if app_updates migration hasn't been applied
+        }
+      }
+
       setModalOpen(false);
       setVersion('');
       setDownloadUrl('');
@@ -135,6 +157,32 @@ export default function ReleasesPage() {
             Publish client updates, mandatory patches, and verify SHA256 checksums.
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            const snaProd = products.find((p) => p.product_code === 'SNA_DUBBER');
+            if (snaProd) setProductId(snaProd.id);
+            setVersion('2.4.0');
+            setDownloadUrl('https://github.com/veasnag8/Management-Tools/releases/download/v2.4.0/ToolDubber-Setup-v2.4.0.exe');
+            setReleaseNotes(
+              '🚀 SNA-Dubber v2.4.0 — VoxCPM 2 Voice Studio & Khmer Phonetic Bridge\n' +
+              '1. 🎙️ VoxCPM 2 Voice Studio: Create/Edit/Delete Character Voice Profiles (voice_profiles.json) & Test Khmer Voice Previews.\n' +
+              '2. 🎭 Character-to-Voice Mapping: Assign VoxCPM 2 or Edge-TTS voices per dialogue row, bulk-assign speakers, and test single lines (▶️) with PITCH & SPEED.\n' +
+              '3. 🔄 Auto Update Center: Startup & manual update check (/api/updates/check), SHA-256 verification, and mandatory force_update support.\n\n' +
+              'កំណែថ្មី v2.4.0:\n' +
+              '- បន្ថែម VoxCPM 2 Studio សម្រាប់បង្កើត និងតេស្តសំឡេងតួអង្គខ្មែរ\n' +
+              '- បន្ថែមប៊ូតុងតេស្តសំឡេងតាមបន្ទាត់នីមួយៗ (▶️) និង Bulk-Assign តួអង្គ\n' +
+              '- ធ្វើឱ្យប្រសើរឡើងនូវ Auto Update Center ជាមួយនឹងការផ្ទៀងផ្ទាត់ SHA-256'
+            );
+            setMandatory(false);
+            setActive(true);
+            setModalOpen(true);
+          }}
+          className="inline-flex items-center space-x-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white text-sm font-semibold rounded-xl shadow-lg shadow-purple-500/20 transition-all self-start sm:self-auto"
+        >
+          <span>⚡ Publish v2.4.0</span>
+        </button>
 
         <button
           type="button"
@@ -292,7 +340,7 @@ export default function ReleasesPage() {
 
               <div>
                 <label className="block font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                  SHA-256 Checksum (Optional for tampering protection)
+                  SHA-256 Hash (`sha256_hash`)
                 </label>
                 <input
                   type="text"
@@ -305,10 +353,10 @@ export default function ReleasesPage() {
 
               <div>
                 <label className="block font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-                  Release Notes / Changelog
+                  Changelog (`changelog` — Khmer / English)
                 </label>
                 <textarea
-                  rows={3}
+                  rows={4}
                   value={releaseNotes}
                   onChange={(e) => setReleaseNotes(e.target.value)}
                   placeholder="- Fixed video parsing&#10;- Improved download speed&#10;- Added new UI theme"
@@ -324,7 +372,7 @@ export default function ReleasesPage() {
                     onChange={(e) => setMandatory(e.target.checked)}
                     className="rounded border-slate-800 bg-slate-950 text-rose-500 focus:ring-rose-500 h-4 w-4"
                   />
-                  <span className="text-xs text-rose-400 font-semibold">Mandatory Force Upgrade</span>
+                  <span className="text-xs text-rose-400 font-semibold">Force Update (`force_update`)</span>
                 </label>
 
                 <label className="flex items-center space-x-2 cursor-pointer">

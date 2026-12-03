@@ -207,10 +207,11 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
+	public const string APP_VERSION = "2.4.0";
+
 	private static string GetAppVersion()
 	{
-		Version version = typeof(Hook).Assembly.GetName().Version;
-		return version == null ? "0.0.0" : $"{version.Major}.{version.Minor}.{Math.Max(0, version.Build)}";
+		return APP_VERSION;
 	}
 
 	private static bool _isEpisodeBatchHooked = false;
@@ -384,6 +385,7 @@ public static class Hook
 				ScheduleInjections(window);
 				ApplyModernStudioRedesign(window);
 				CheckPostUpdateSplash(window);
+				CheckUpdatesOnStartupBackground(window);
 			};
 			window.DataContextChanged += (object s, DependencyPropertyChangedEventArgs e) =>
 			{
@@ -3220,6 +3222,80 @@ public static class Hook
 			int idx = settingsBtn != null ? targetHost.Children.IndexOf(settingsBtn) : targetHost.Children.Count;
 			targetHost.Children.Insert(Math.Min(targetHost.Children.Count, Math.Max(0, idx)), updateBtn);
 
+			// Inject VoxCPM 2 Studio button & Engine Toggle next to Episodes and Auto Update Center
+			foreach (Button oldVoxBtn in targetHost.Children.OfType<Button>().Where(b => (b.Tag as string) == "VoxCpmStudioButton" || (b.Tag as string) == "TtsEngineToggleButton").ToList())
+			{
+				targetHost.Children.Remove(oldVoxBtn);
+			}
+
+			Button voxStudioBtn = new Button
+			{
+				Tag = "VoxCpmStudioButton",
+				Content = "🎙️ VoxCPM 2 Studio",
+				ToolTip = "VoxCPM 2 Voice Studio — Manage character voice cloning profiles & test Khmer previews",
+				Height = 32.0,
+				MinWidth = 142.0,
+				Margin = new Thickness(6.0, 0.0, 4.0, 0.0),
+				Cursor = Cursors.Hand,
+				Background = new SolidColorBrush(Color.FromRgb(49, 26, 79)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(168, 85, 247)),
+				BorderThickness = new Thickness(1.0),
+				Foreground = new SolidColorBrush(Color.FromRgb(233, 213, 255)),
+				FontWeight = FontWeights.SemiBold,
+				FontSize = 11.5,
+				Padding = new Thickness(10.0, 4.0, 10.0, 4.0),
+				VerticalAlignment = VerticalAlignment.Center
+			};
+			SetControlCornerRadius(voxStudioBtn, 8);
+			AttachModernHover(voxStudioBtn,
+				hoverBackground: new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+				hoverBorder: new SolidColorBrush(Color.FromRgb(216, 180, 254)));
+			voxStudioBtn.Click += (s, e) => ShowVoxCpmStudioDialog(window, vm);
+
+			Button engineToggleBtn = new Button
+			{
+				Tag = "TtsEngineToggleButton",
+				Height = 32.0,
+				MinWidth = 148.0,
+				Margin = new Thickness(4.0, 0.0, 6.0, 0.0),
+				Cursor = Cursors.Hand,
+				BorderThickness = new Thickness(1.0),
+				FontWeight = FontWeights.Bold,
+				FontSize = 11.0,
+				Padding = new Thickness(10.0, 4.0, 10.0, 4.0),
+				VerticalAlignment = VerticalAlignment.Center
+			};
+			SetControlCornerRadius(engineToggleBtn, 8);
+			Action refreshEngineToggleUi = () =>
+			{
+				bool isVox = IsVoxCpmEngineSelected();
+				engineToggleBtn.Content = isVox ? "🎙️ VoxCPM 2 Clone" : "🌐 Edge-TTS Neural";
+				engineToggleBtn.ToolTip = isVox
+					? "Active TTS Engine: VoxCPM 2 Voice Cloning (Click to switch to Edge-TTS Neural)"
+					: "Active TTS Engine: Edge-TTS Neural (Click to switch to VoxCPM 2 Voice Cloning)";
+				engineToggleBtn.Background = new SolidColorBrush(isVox ? Color.FromRgb(88, 28, 135) : Color.FromRgb(15, 39, 68));
+				engineToggleBtn.BorderBrush = new SolidColorBrush(isVox ? Color.FromRgb(192, 132, 252) : Color.FromRgb(56, 189, 248));
+				engineToggleBtn.Foreground = new SolidColorBrush(isVox ? Color.FromRgb(243, 232, 255) : Color.FromRgb(186, 230, 253));
+			};
+			refreshEngineToggleUi();
+			engineToggleBtn.Click += (s, e) =>
+			{
+				bool nextMode = !IsVoxCpmEngineSelected();
+				SetTtsEngineMode(nextMode ? "voxcpm" : "edge");
+				refreshEngineToggleUi();
+				RefreshAllDialogueVoiceDropdowns(window, vm);
+				if (vm != null)
+				{
+					vm.ProjectStatusMessage = nextMode
+						? "Switched TTS Engine to VoxCPM 2 Voice Cloning."
+						: "Switched TTS Engine to Edge-TTS Neural.";
+				}
+			};
+
+			int updateIdx = targetHost.Children.IndexOf(updateBtn);
+			targetHost.Children.Insert(Math.Max(0, updateIdx), voxStudioBtn);
+			targetHost.Children.Insert(Math.Max(0, updateIdx + 1), engineToggleBtn);
+
 			foreach (Button oldGeminiButton in targetHost.Children.OfType<Button>().Where(b => (b.Tag as string) == "GeminiKeysPoolButton" ).ToList())
 			{
 				targetHost.Children.Remove(oldGeminiButton);
@@ -3253,6 +3329,587 @@ public static class Hook
 		catch (Exception ex)
 		{
 			Log("WireAutoUpdateCenterTool error: " + ex.Message);
+		}
+	}
+
+	private sealed class VoxCpmProfile
+	{
+		public string id { get; set; } = "";
+		public string name { get; set; } = "";
+		public string ref_audio_path { get; set; } = "";
+		public string ref_transcript { get; set; } = "";
+	}
+
+	private static string GetVoiceProfilesPath()
+	{
+		string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SNA-Dubber");
+		Directory.CreateDirectory(dir);
+		return Path.Combine(dir, "voice_profiles.json");
+	}
+
+	private static string GetTtsEngineSettingsPath()
+	{
+		string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SNA-Dubber");
+		Directory.CreateDirectory(dir);
+		return Path.Combine(dir, "tts_engine_settings.json");
+	}
+
+	private static string GetTtsEngineMode()
+	{
+		try
+		{
+			string path = GetTtsEngineSettingsPath();
+			if (File.Exists(path))
+			{
+				using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path, Encoding.UTF8));
+				if (doc.RootElement.TryGetProperty("engine", out var eng))
+				{
+					string val = (eng.GetString() ?? "edge").Trim().ToLowerInvariant();
+					return val == "voxcpm" ? "voxcpm" : "edge";
+				}
+			}
+		}
+		catch { }
+		return "edge";
+	}
+
+	private static bool IsVoxCpmEngineSelected() => GetTtsEngineMode() == "voxcpm";
+
+	private static void SetTtsEngineMode(string mode)
+	{
+		try
+		{
+			string normalized = string.Equals(mode, "voxcpm", StringComparison.OrdinalIgnoreCase) ? "voxcpm" : "edge";
+			File.WriteAllText(GetTtsEngineSettingsPath(), JsonSerializer.Serialize(new { engine = normalized }), Encoding.UTF8);
+		}
+		catch { }
+	}
+
+	private static List<VoxCpmProfile> LoadVoiceProfiles()
+	{
+		try
+		{
+			string path = GetVoiceProfilesPath();
+			if (File.Exists(path))
+			{
+				string json = File.ReadAllText(path, Encoding.UTF8);
+				var list = JsonSerializer.Deserialize<List<VoxCpmProfile>>(json);
+				if (list != null) return list;
+			}
+		}
+		catch (Exception ex)
+		{
+			Log("LoadVoiceProfiles error: " + ex.Message);
+		}
+		return new List<VoxCpmProfile>
+		{
+			new VoxCpmProfile { id = "hero_male", name = "Hero Male", ref_audio_path = "", ref_transcript = "" },
+			new VoxCpmProfile { id = "heroine_female", name = "Heroine Female", ref_audio_path = "", ref_transcript = "" },
+			new VoxCpmProfile { id = "narrator", name = "Narrator", ref_audio_path = "", ref_transcript = "" },
+			new VoxCpmProfile { id = "villain", name = "Villain", ref_audio_path = "", ref_transcript = "" }
+		};
+	}
+
+	private static void SaveVoiceProfiles(List<VoxCpmProfile> profiles)
+	{
+		string path = GetVoiceProfilesPath();
+		string json = JsonSerializer.Serialize(profiles ?? new List<VoxCpmProfile>(), new JsonSerializerOptions { WriteIndented = true });
+		File.WriteAllText(path, json, Encoding.UTF8);
+	}
+
+	private static async Task<(bool Ok, string WavPath, string Error)> RunVoxCpmPreviewAsync(
+		string text, string voiceId, string refAudioPath, string refTranscript, double speed = 1.0, int pitch = 0, bool playInPython = true)
+	{
+		string tempJson = null;
+		try
+		{
+			string engineScript = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Engine", "engine_main.py");
+			if (!File.Exists(engineScript))
+			{
+				string alt = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "Engine", "engine_main.py");
+				if (File.Exists(alt)) engineScript = alt;
+				else return (false, "", "Engine\\engine_main.py was not found.");
+			}
+
+			string previewDir = Path.Combine(Path.GetTempPath(), "SNA-Dubber", "VoxCpmPreview");
+			Directory.CreateDirectory(previewDir);
+			string wavOut = Path.Combine(previewDir, $"preview_{Guid.NewGuid():N}.wav");
+
+			string apiKeys = string.Join("\n", LoadGeminiApiKeys());
+			string payloadJson = JsonSerializer.Serialize(new
+			{
+				text = text,
+				output_path = wavOut,
+				voice_id = voiceId,
+				ref_audio_path = refAudioPath,
+				ref_transcript = refTranscript,
+				speed = speed,
+				volume = 1.4,
+				pitch = pitch,
+				api_keys = apiKeys,
+				profiles_path = GetVoiceProfilesPath(),
+				play_preview = playInPython,
+				block_playback = true
+			});
+			tempJson = Path.GetTempFileName();
+			File.WriteAllText(tempJson, payloadJson, Encoding.UTF8);
+
+			(string pyExe, string pyArgs) = ResolvePythonCommand();
+			return await Task.Run(() =>
+			{
+				ProcessStartInfo psi = new ProcessStartInfo
+				{
+					FileName = pyExe,
+					Arguments = $"{pyArgs}\"{engineScript}\" --action voxcpm_preview --payload \"{tempJson}\"",
+					UseShellExecute = false,
+					CreateNoWindow = true,
+					RedirectStandardOutput = true,
+					RedirectStandardError = true
+				};
+				using Process proc = Process.Start(psi);
+				string stdout = proc.StandardOutput.ReadToEnd();
+				string stderr = proc.StandardError.ReadToEnd();
+				proc.WaitForExit();
+				if (proc.ExitCode != 0 || !File.Exists(wavOut))
+				{
+					string errMsg = !string.IsNullOrWhiteSpace(stdout) ? stdout.Trim() : stderr.Trim();
+					return (false, "", string.IsNullOrWhiteSpace(errMsg) ? $"Python exited with code {proc.ExitCode}" : errMsg);
+				}
+				try
+				{
+					using var doc = System.Text.Json.JsonDocument.Parse(stdout);
+					if (doc.RootElement.TryGetProperty("success", out var okEl) && !okEl.GetBoolean())
+					{
+						string msg = doc.RootElement.TryGetProperty("data", out var dEl) && dEl.TryGetProperty("error", out var eEl)
+							? (eEl.GetString() ?? "Preview failed")
+							: "Preview failed";
+						return (false, "", msg);
+					}
+				}
+				catch { }
+				return (true, wavOut, "");
+			});
+		}
+		catch (Exception ex)
+		{
+			return (false, "", ex.Message);
+		}
+		finally
+		{
+			if (!string.IsNullOrEmpty(tempJson) && File.Exists(tempJson))
+			{
+				try { File.Delete(tempJson); } catch { }
+			}
+		}
+	}
+
+	private static void ShowVoxCpmStudioDialog(Window owner, MainViewModel vm)
+	{
+		try
+		{
+			List<VoxCpmProfile> profiles = LoadVoiceProfiles();
+			int selectedIdx = profiles.Count > 0 ? 0 : -1;
+
+			Window dialog = new Window
+			{
+				Title = "VoxCPM 2 Voice Studio - SNA-Dubber",
+				Owner = owner,
+				WindowStartupLocation = WindowStartupLocation.CenterOwner,
+				Width = 760,
+				Height = 590,
+				ResizeMode = ResizeMode.NoResize,
+				WindowStyle = WindowStyle.None,
+				AllowsTransparency = true,
+				Background = Brushes.Transparent,
+				ShowInTaskbar = false,
+				FontFamily = new FontFamily("Segoe UI, Khmer OS Battambang")
+			};
+
+			Border outerFrame = new Border
+			{
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+				CornerRadius = new CornerRadius(16),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+				BorderThickness = new Thickness(1.2),
+				Padding = new Thickness(20)
+			};
+			outerFrame.MouseLeftButtonDown += (s, e) =>
+			{
+				if (e.LeftButton == MouseButtonState.Pressed)
+				{
+					try { dialog.DragMove(); } catch { }
+				}
+			};
+
+			Grid root = new Grid();
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header
+			root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
+			root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Test Voice section
+
+			// Header
+			Grid header = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+			header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			header.Children.Add(new TextBlock
+			{
+				Text = "🎙️ VoxCPM 2 Voice Studio — Character Voice Profiles",
+				FontSize = 18,
+				FontWeight = FontWeights.Bold,
+				Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)),
+				VerticalAlignment = VerticalAlignment.Center
+			});
+			Button btnClose = new Button
+			{
+				Content = "✕",
+				Width = 30,
+				Height = 30,
+				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+				Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+				BorderThickness = new Thickness(1),
+				Cursor = Cursors.Hand
+			};
+			SetControlCornerRadius(btnClose, 15);
+			btnClose.Click += (s, e) => dialog.Close();
+			Grid.SetColumn(btnClose, 1);
+			header.Children.Add(btnClose);
+			Grid.SetRow(header, 0);
+			root.Children.Add(header);
+
+			// Body: Left profile list, Right editor
+			Grid body = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+			body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
+			body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+			body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+			Border listCard = new Border
+			{
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
+				CornerRadius = new CornerRadius(10),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+				BorderThickness = new Thickness(1),
+				Padding = new Thickness(10)
+			};
+			Grid listGrid = new Grid();
+			listGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+			listGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+			ListBox lbProfiles = new ListBox
+			{
+				Background = Brushes.Transparent,
+				BorderThickness = new Thickness(0),
+				Foreground = Brushes.White
+			};
+			listGrid.Children.Add(lbProfiles);
+
+			StackPanel listActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
+			Button btnAddProfile = new Button
+			{
+				Content = "+ New",
+				Padding = new Thickness(10, 5, 10, 5),
+				Background = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+				Foreground = Brushes.White,
+				BorderThickness = new Thickness(0),
+				Margin = new Thickness(0, 0, 6, 0),
+				Cursor = Cursors.Hand
+			};
+			Button btnDeleteProfile = new Button
+			{
+				Content = "Delete",
+				Padding = new Thickness(10, 5, 10, 5),
+				Background = new SolidColorBrush(Color.FromRgb(153, 27, 27)),
+				Foreground = Brushes.White,
+				BorderThickness = new Thickness(0),
+				Cursor = Cursors.Hand
+			};
+			listActions.Children.Add(btnAddProfile);
+			listActions.Children.Add(btnDeleteProfile);
+			Grid.SetRow(listActions, 1);
+			listGrid.Children.Add(listActions);
+			listCard.Child = listGrid;
+			body.Children.Add(listCard);
+
+			// Right Editor
+			Border editorCard = new Border
+			{
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
+				CornerRadius = new CornerRadius(10),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+				BorderThickness = new Thickness(1),
+				Padding = new Thickness(14)
+			};
+			StackPanel editorStack = new StackPanel();
+			editorStack.Children.Add(new TextBlock { Text = "Character Name", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			TextBox txtCharName = new TextBox
+			{
+				Height = 32, Padding = new Thickness(8, 5, 8, 5),
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), Margin = new Thickness(0, 0, 0, 10)
+			};
+			editorStack.Children.Add(txtCharName);
+
+			editorStack.Children.Add(new TextBlock { Text = "Reference Audio Path (.wav / .mp3, 5–10s clean sample)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			Grid audioRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+			audioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			audioRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			TextBox txtRefAudio = new TextBox
+			{
+				Height = 32, Padding = new Thickness(8, 5, 8, 5),
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+			};
+			Button btnBrowseAudio = new Button
+			{
+				Content = "Browse...",
+				Height = 32,
+				Padding = new Thickness(12, 4, 12, 4),
+				Margin = new Thickness(8, 0, 0, 0),
+				Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+				Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(71, 85, 105)),
+				Cursor = Cursors.Hand
+			};
+			Grid.SetColumn(btnBrowseAudio, 1);
+			audioRow.Children.Add(txtRefAudio);
+			audioRow.Children.Add(btnBrowseAudio);
+			editorStack.Children.Add(audioRow);
+
+			editorStack.Children.Add(new TextBlock { Text = "Reference Transcript (phonetic / English / Chinese text matching the sample)", Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+			TextBox txtRefTranscript = new TextBox
+			{
+				Height = 78, Padding = new Thickness(8), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+				VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)), Margin = new Thickness(0, 0, 0, 12)
+			};
+			editorStack.Children.Add(txtRefTranscript);
+
+			Button btnSaveProfile = new Button
+			{
+				Content = "💾 Save Profile to voice_profiles.json",
+				Height = 34,
+				Padding = new Thickness(14, 6, 14, 6),
+				Background = new SolidColorBrush(Color.FromRgb(2, 132, 199)),
+				Foreground = Brushes.White,
+				BorderThickness = new Thickness(0),
+				FontWeight = FontWeights.SemiBold,
+				HorizontalAlignment = HorizontalAlignment.Left,
+				Cursor = Cursors.Hand
+			};
+			editorStack.Children.Add(btnSaveProfile);
+
+			editorCard.Child = editorStack;
+			Grid.SetColumn(editorCard, 2);
+			body.Children.Add(editorCard);
+			Grid.SetRow(body, 1);
+			root.Children.Add(body);
+
+			// Row 2: Test Voice (តេស្តសំឡេង)
+			Border testCard = new Border
+			{
+				Background = new SolidColorBrush(Color.FromRgb(11, 18, 34)),
+				CornerRadius = new CornerRadius(10),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+				BorderThickness = new Thickness(1),
+				Padding = new Thickness(14)
+			};
+			StackPanel testStack = new StackPanel();
+			testStack.Children.Add(new TextBlock
+			{
+				Text = "🔊 Test Voice (តេស្តសំឡេង)",
+				FontSize = 13.5,
+				FontWeight = FontWeights.Bold,
+				Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)),
+				Margin = new Thickness(0, 0, 0, 8)
+			});
+			Grid testRow = new Grid();
+			testRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+			testRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			TextBox txtPreviewText = new TextBox
+			{
+				Text = "សួស្តី! នេះជាការសាកល្បងសំឡេង VoxCPM 2 ជាភាសាខ្មែរ។",
+				Height = 34, Padding = new Thickness(8, 6, 8, 6),
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), Foreground = Brushes.White,
+				BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85))
+			};
+			Button btnPlayPreview = new Button
+			{
+				Content = "▶️ Play Preview",
+				Height = 34,
+				Padding = new Thickness(16, 6, 16, 6),
+				Margin = new Thickness(10, 0, 0, 0),
+				Background = new SolidColorBrush(Color.FromRgb(147, 51, 234)),
+				Foreground = Brushes.White,
+				BorderThickness = new Thickness(0),
+				FontWeight = FontWeights.Bold,
+				Cursor = Cursors.Hand
+			};
+			Grid.SetColumn(btnPlayPreview, 1);
+			testRow.Children.Add(txtPreviewText);
+			testRow.Children.Add(btnPlayPreview);
+			testStack.Children.Add(testRow);
+
+			TextBlock txtTestStatus = new TextBlock
+			{
+				Text = "Select a profile with a 5–10s reference audio sample and click Play Preview.",
+				FontSize = 11.5,
+				Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+				Margin = new Thickness(0, 6, 0, 0)
+			};
+			testStack.Children.Add(txtTestStatus);
+			testCard.Child = testStack;
+			Grid.SetRow(testCard, 2);
+			root.Children.Add(testCard);
+
+			Action refreshList = () =>
+			{
+				lbProfiles.Items.Clear();
+				foreach (var p in profiles)
+				{
+					string indicator = !string.IsNullOrWhiteSpace(p.ref_audio_path) && File.Exists(p.ref_audio_path) ? "●" : "○";
+					lbProfiles.Items.Add($"{indicator} {p.name}");
+				}
+				if (selectedIdx >= 0 && selectedIdx < profiles.Count)
+				{
+					lbProfiles.SelectedIndex = selectedIdx;
+					var cur = profiles[selectedIdx];
+					txtCharName.Text = cur.name ?? "";
+					txtRefAudio.Text = cur.ref_audio_path ?? "";
+					txtRefTranscript.Text = cur.ref_transcript ?? "";
+				}
+				else
+				{
+					txtCharName.Text = "";
+					txtRefAudio.Text = "";
+					txtRefTranscript.Text = "";
+				}
+			};
+			refreshList();
+
+			lbProfiles.SelectionChanged += (s, e) =>
+			{
+				if (lbProfiles.SelectedIndex >= 0 && lbProfiles.SelectedIndex < profiles.Count)
+				{
+					selectedIdx = lbProfiles.SelectedIndex;
+					var cur = profiles[selectedIdx];
+					txtCharName.Text = cur.name ?? "";
+					txtRefAudio.Text = cur.ref_audio_path ?? "";
+					txtRefTranscript.Text = cur.ref_transcript ?? "";
+				}
+			};
+
+			btnAddProfile.Click += (s, e) =>
+			{
+				var newProf = new VoxCpmProfile
+				{
+					id = "char_" + Guid.NewGuid().ToString("N").Substring(0, 6),
+					name = $"Character {profiles.Count + 1}",
+					ref_audio_path = "",
+					ref_transcript = ""
+				};
+				profiles.Add(newProf);
+				selectedIdx = profiles.Count - 1;
+				SaveVoiceProfiles(profiles);
+				refreshList();
+				RefreshAllDialogueVoiceDropdowns(owner, vm);
+			};
+
+			btnDeleteProfile.Click += (s, e) =>
+			{
+				if (selectedIdx >= 0 && selectedIdx < profiles.Count)
+				{
+					profiles.RemoveAt(selectedIdx);
+					selectedIdx = profiles.Count > 0 ? Math.Min(selectedIdx, profiles.Count - 1) : -1;
+					SaveVoiceProfiles(profiles);
+					refreshList();
+					RefreshAllDialogueVoiceDropdowns(owner, vm);
+				}
+			};
+
+			btnBrowseAudio.Click += (s, e) =>
+			{
+				var ofd = new Microsoft.Win32.OpenFileDialog
+				{
+					Title = "Select Reference Voice Sample (5–10s clean .wav / .mp3)",
+					Filter = "Audio Files (*.wav;*.mp3)|*.wav;*.mp3|All Files (*.*)|*.*"
+				};
+				if (ofd.ShowDialog(dialog) == true)
+				{
+					txtRefAudio.Text = ofd.FileName;
+				}
+			};
+
+			btnSaveProfile.Click += (s, e) =>
+			{
+				string name = txtCharName.Text.Trim();
+				string audioPath = txtRefAudio.Text.Trim();
+				string transcript = txtRefTranscript.Text.Trim();
+				if (string.IsNullOrWhiteSpace(name))
+				{
+					txtTestStatus.Text = "Character Name is required.";
+					txtTestStatus.Foreground = Brushes.OrangeRed;
+					return;
+				}
+				if (selectedIdx < 0 || selectedIdx >= profiles.Count)
+				{
+					profiles.Add(new VoxCpmProfile { id = "char_" + Guid.NewGuid().ToString("N").Substring(0, 6) });
+					selectedIdx = profiles.Count - 1;
+				}
+				profiles[selectedIdx].name = name;
+				profiles[selectedIdx].ref_audio_path = audioPath;
+				profiles[selectedIdx].ref_transcript = transcript;
+				SaveVoiceProfiles(profiles);
+				refreshList();
+				RefreshAllDialogueVoiceDropdowns(owner, vm);
+				txtTestStatus.Text = $"Saved profile '{name}' to voice_profiles.json.";
+				txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+			};
+
+			btnPlayPreview.Click += async (s, e) =>
+			{
+				string sampleText = txtPreviewText.Text.Trim();
+				string refAudio = txtRefAudio.Text.Trim();
+				string refText = txtRefTranscript.Text.Trim();
+				string charName = txtCharName.Text.Trim();
+				if (string.IsNullOrWhiteSpace(sampleText))
+				{
+					txtTestStatus.Text = "Please enter Khmer or Latin text to preview.";
+					return;
+				}
+				if (string.IsNullOrWhiteSpace(refAudio) || !File.Exists(refAudio))
+				{
+					txtTestStatus.Text = "Please select a valid Reference Audio (.wav / .mp3) file first.";
+					txtTestStatus.Foreground = Brushes.OrangeRed;
+					return;
+				}
+
+				btnPlayPreview.IsEnabled = false;
+				btnPlayPreview.Content = "⏳ Generating...";
+				txtTestStatus.Text = "Transliterating Khmer & cloning voice with VoxCPM 2 in background...";
+				txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+
+				var res = await RunVoxCpmPreviewAsync(sampleText, charName, refAudio, refText, 1.0, 0, playInPython: true);
+				if (res.Ok)
+				{
+					txtTestStatus.Text = $"✓ Preview played ({Path.GetFileName(res.WavPath)}).";
+					txtTestStatus.Foreground = new SolidColorBrush(Color.FromRgb(110, 231, 183));
+				}
+				else
+				{
+					txtTestStatus.Text = $"Preview failed: {res.Error}";
+					txtTestStatus.Foreground = Brushes.OrangeRed;
+				}
+				btnPlayPreview.IsEnabled = true;
+				btnPlayPreview.Content = "▶️ Play Preview";
+			};
+
+			outerFrame.Child = root;
+			dialog.Content = outerFrame;
+			dialog.ShowDialog();
+		}
+		catch (Exception ex)
+		{
+			Log("ShowVoxCpmStudioDialog error: " + ex.Message);
 		}
 	}
 
@@ -3439,6 +4096,77 @@ public static class Hook
 	}
 
 	private static bool _postUpdateChecked = false;
+	private static bool _startupUpdateChecked = false;
+
+	private static string GetUpdateDashboardBaseUrl()
+	{
+		try
+		{
+			string envUrl = Environment.GetEnvironmentVariable("SNA_DASHBOARD_URL");
+			if (!string.IsNullOrWhiteSpace(envUrl)) return envUrl.TrimEnd('/');
+		}
+		catch { }
+		return "https://license-api.veasnag8.workers.dev";
+	}
+
+	private static string GetClientDeviceId()
+	{
+		try
+		{
+			return Environment.MachineName + "-" + Environment.UserName;
+		}
+		catch
+		{
+			return "unknown-device";
+		}
+	}
+
+	private static void CheckUpdatesOnStartupBackground(Window window)
+	{
+		if (_startupUpdateChecked || window == null) return;
+		_startupUpdateChecked = true;
+		_ = Task.Run(async () =>
+		{
+			try
+			{
+				await Task.Delay(2500);
+				string currentVer = GetAppVersion();
+				string deviceId = Uri.EscapeDataString(GetClientDeviceId());
+				string url = $"{GetUpdateDashboardBaseUrl()}/api/updates/check?app=sna-dubber&current_version={Uri.EscapeDataString(currentVer)}&device_id={deviceId}";
+
+				using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+				client.DefaultRequestHeaders.UserAgent.ParseAdd($"SNA-Dubber/{currentVer}");
+				using var resp = await client.GetAsync(url);
+				if (!resp.IsSuccessStatusCode) return;
+
+				string json = await resp.Content.ReadAsStringAsync();
+				using var doc = System.Text.Json.JsonDocument.Parse(json);
+				var root = doc.RootElement;
+				var payload = root.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == System.Text.Json.JsonValueKind.Object
+					? dataEl
+					: root;
+
+				string latestVer = payload.TryGetProperty("latest_version", out var lv) ? (lv.GetString() ?? "")
+					: (payload.TryGetProperty("version", out var vv) ? (vv.GetString() ?? "") : "");
+				if (string.IsNullOrWhiteSpace(latestVer)) return;
+
+				if (Version.TryParse(latestVer.TrimStart('v', 'V'), out var remoteV) &&
+					Version.TryParse(currentVer.TrimStart('v', 'V'), out var localV) &&
+					remoteV > localV)
+				{
+					await window.Dispatcher.InvokeAsync(() =>
+					{
+						var vm = window.DataContext as MainViewModel;
+						ShowAutoUpdateCenterDialog(window, vm);
+					}, DispatcherPriority.ApplicationIdle);
+				}
+			}
+			catch (Exception ex)
+			{
+				Log("CheckUpdatesOnStartupBackground error: " + ex.Message);
+			}
+		});
+	}
 
 	private static string GetPostUpdateMarkerPath()
 	{
@@ -3899,7 +4627,7 @@ public static class Hook
 				if (ready)
 				{
 					btnUpdate.IsEnabled = true;
-					btnUpdate.Content = "⬇ Download Update Now";
+					btnUpdate.Content = "⬇ Download & Install Update";
 					btnUpdate.Background = new SolidColorBrush(Color.FromRgb(2, 132, 199));
 					btnUpdate.Foreground = Brushes.White;
 					btnUpdate.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
@@ -3937,7 +4665,43 @@ public static class Hook
 					string? minPatchVerFound = null;
 					bool mandatoryFound = false;
 
-					// 1. Primary: Query GitHub raw version.json directly
+					// 1. Primary: Query SNA GOD Dashboard /api/updates/check endpoint
+					try
+					{
+						using var dashClient = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+						dashClient.DefaultRequestHeaders.UserAgent.ParseAdd($"SNA-Dubber/{GetAppVersion()}");
+						string deviceId = Uri.EscapeDataString(GetClientDeviceId());
+						string dashUrl = $"{GetUpdateDashboardBaseUrl()}/api/updates/check?app=sna-dubber&current_version={Uri.EscapeDataString(currentVer)}&device_id={deviceId}";
+						using var dashResp = await dashClient.GetAsync(dashUrl);
+						if (dashResp.IsSuccessStatusCode)
+						{
+							string dashJson = await dashResp.Content.ReadAsStringAsync();
+							using var doc = System.Text.Json.JsonDocument.Parse(dashJson);
+							var rootEl = doc.RootElement;
+							var el = rootEl.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == System.Text.Json.JsonValueKind.Object
+								? dataEl
+								: rootEl;
+
+							if (el.TryGetProperty("has_update", out var hu)) hasUpdate = hu.GetBoolean();
+							if (el.TryGetProperty("latest_version", out var lv)) latestVersionFound = lv.GetString();
+							else if (el.TryGetProperty("version", out var vv)) latestVersionFound = vv.GetString();
+							if (el.TryGetProperty("download_url", out var du)) downloadUrlFound = du.GetString();
+							if (el.TryGetProperty("changelog", out var cl)) releaseNotesFound = cl.GetString();
+							else if (el.TryGetProperty("release_notes", out var rn)) releaseNotesFound = rn.GetString();
+							if (el.TryGetProperty("sha256_hash", out var sh)) sha256Found = sh.GetString();
+							else if (el.TryGetProperty("sha256", out var sha)) sha256Found = sha.GetString();
+							if (el.TryGetProperty("patch_url", out var pu)) patchUrlFound = pu.GetString();
+							if (el.TryGetProperty("patch_sha256", out var ps)) patchSha256Found = ps.GetString();
+							if (el.TryGetProperty("patch_size_bytes", out var psz) && psz.TryGetInt64(out long pszVal)) patchSizeFound = pszVal;
+							if (el.TryGetProperty("min_patch_version", out var mpv)) minPatchVerFound = mpv.GetString();
+							if (el.TryGetProperty("force_update", out var fu)) mandatoryFound = fu.GetBoolean();
+							else if (el.TryGetProperty("mandatory", out var man)) mandatoryFound = man.GetBoolean();
+						}
+					}
+					catch { }
+
+					// 2. Secondary fallback: Query GitHub raw version.json directly
+					if (string.IsNullOrEmpty(latestVersionFound))
 					try
 					{
 						using var ghClient = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
@@ -4035,11 +4799,15 @@ public static class Hook
 
 					if (hasUpdate)
 					{
-						setBadge(isMandatory ? "Mandatory Update" : "Update Available", isMandatory ? "#0284C7" : "#0284C7");
+						setBadge(isMandatory ? "Mandatory Update Required" : "Update Available", isMandatory ? "#DC2626" : "#0284C7");
 						setProgressPct(0);
 						txtStats.Text = $"Version v{latestVer} is available • {analysisReason}";
 						setUpdateBtnReady(true);
-						if (isMandatory) btnLater.Visibility = Visibility.Collapsed;
+						if (isMandatory)
+						{
+							btnLater.Visibility = Visibility.Collapsed;
+							btnClose.Visibility = Visibility.Collapsed;
+						}
 					}
 					else
 					{
@@ -4334,13 +5102,22 @@ del ""%~f0""
 			btnRetry.Click += async (s, e) => await startDownloadAsync();
 			btnLater.Click += (s, e) =>
 			{
+				if (isMandatory) return;
 				cts?.Cancel();
 				dialog.Close();
 			};
 			btnClose.Click += (s, e) =>
 			{
+				if (isMandatory) return;
 				cts?.Cancel();
 				dialog.Close();
+			};
+			dialog.Closing += (s, e) =>
+			{
+				if (isMandatory && btnUpdate.IsEnabled)
+				{
+					e.Cancel = true;
+				}
 			};
 
 			// Automatically show post-update summary or check for updates on dialog open
@@ -7322,12 +8099,15 @@ del ""%~f0""
 		if (l == null) return "piset";
 		if (!string.IsNullOrWhiteSpace(l.VoiceProfile))
 		{
-			string vp = l.VoiceProfile.Trim().ToLowerInvariant();
+			string raw = l.VoiceProfile.Trim();
+			if (raw.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase))
+				return raw;
+			string vp = raw.ToLowerInvariant();
 			if (vp.Contains("sreymom") || vp.Contains("female") || vp.Contains("srey") || vp.Contains("ស្រី"))
 				return "sreymom";
 			if (vp.Contains("piset") || vp.Contains("piseth") || vp.Contains("male") || vp.Contains("ប្រុស"))
 				return "piset";
-			return vp;
+			return raw;
 		}
 		string detected = DetectGenderVoice(l);
 		l.VoiceProfile = detected;
@@ -7505,10 +8285,16 @@ del ""%~f0""
 			}
 			string voice = ResolveDialogueVoice(l);
 			l.VoiceProfile = voice;
-			string voiceFileSuffix = voice.IndexOf("sreymom", StringComparison.OrdinalIgnoreCase) >= 0 ? "sreymom" : "piset";
-			outPath = Path.Combine(cacheDirectory, $"line_{l.Index}_{voiceFileSuffix}.mp3");
+			bool useVoxCpm = IsVoxCpmEngineSelected() || voice.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase);
+			string safeVoiceSuffix = new string((voice.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase) ? voice.Substring(7) : voice)
+				.Select(ch => char.IsLetterOrDigit(ch) ? char.ToLowerInvariant(ch) : '_').ToArray()).Trim('_');
+			if (string.IsNullOrWhiteSpace(safeVoiceSuffix))
+			{
+				safeVoiceSuffix = voice.IndexOf("sreymom", StringComparison.OrdinalIgnoreCase) >= 0 ? "sreymom" : "piset";
+			}
+			outPath = Path.Combine(cacheDirectory, $"line_{l.Index}_{safeVoiceSuffix}.mp3");
 			try { File.Delete(outPath + ".natural.mp3"); } catch { }
-			Log($"Synthesizing dialogue line {l.Index} with requested voice {voice}.");
+			Log($"Synthesizing dialogue line {l.Index} with requested voice {voice} (engine={(useVoxCpm ? "voxcpm" : "edge")}).");
 			// VoiceSpeed is a speech/TTS setting. Apply it to the generated voice;
 			// the preview video is always stream-copied at its original speed.
 			double speed = NormalizeVoiceSpeed(vm.VoiceSpeed);
@@ -7516,21 +8302,24 @@ del ""%~f0""
 			double volume = Math.Max(1.6, (l.Volume > 0.0) ? l.Volume * 1.6 : 1.6);
 			int pitch = l.Pitch;
 			bool synthesized = false;
-			try
+			if (!useVoxCpm)
 			{
-				FieldInfo field = typeof(MainViewModel).GetField("_pythonEngine", BindingFlags.Instance | BindingFlags.NonPublic);
-				if (field != null && field.GetValue(vm) is IPythonEngineService pythonEngineService && (await pythonEngineService.SynthesizeSentenceAsync(text2, outPath, voice, speed, volume, pitch, CancellationToken.None)).Item1 && File.Exists(outPath) && new FileInfo(outPath).Length > 3500)
+				try
 				{
-					synthesized = true;
+					FieldInfo field = typeof(MainViewModel).GetField("_pythonEngine", BindingFlags.Instance | BindingFlags.NonPublic);
+					if (field != null && field.GetValue(vm) is IPythonEngineService pythonEngineService && (await pythonEngineService.SynthesizeSentenceAsync(text2, outPath, voice, speed, volume, pitch, CancellationToken.None)).Item1 && File.Exists(outPath) && new FileInfo(outPath).Length > 3500)
+					{
+						synthesized = true;
+					}
 				}
-			}
-			catch (Exception ex)
-			{
-				Log($"Reflection engine error on line {l.Index}: {ex.Message}");
+				catch (Exception ex)
+				{
+					Log($"Reflection engine error on line {l.Index}: {ex.Message}");
+				}
 			}
 			if (!synthesized)
 			{
-				synthesized = await RunDirectPythonTtsAsync(text2, outPath, voice, speed, volume, pitch);
+				synthesized = await RunDirectPythonTtsAsync(text2, outPath, voice, speed, volume, pitch, useVoxCpm ? "voxcpm" : "edge", playPreview: false);
 			}
 			if (synthesized && File.Exists(outPath) && new FileInfo(outPath).Length > 3500)
 			{
@@ -7584,7 +8373,9 @@ del ""%~f0""
 		}
 	}
 
-	private static async Task<bool> RunDirectPythonTtsAsync(string text, string outPath, string voice, double speed, double volume, int pitch)
+	private static async Task<bool> RunDirectPythonTtsAsync(
+		string text, string outPath, string voice, double speed, double volume, int pitch,
+		string engine = null, bool playPreview = false)
 	{
 		string tempJson = null;
 		try
@@ -7600,6 +8391,9 @@ del ""%~f0""
 					return false;
 				}
 			}
+			string resolvedEngine = !string.IsNullOrWhiteSpace(engine)
+				? engine
+				: ((IsVoxCpmEngineSelected() || (voice ?? "").StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase)) ? "voxcpm" : "edge");
 			string contents = JsonSerializer.Serialize(new
 			{
 				text = text,
@@ -7607,12 +8401,17 @@ del ""%~f0""
 				voice_id = voice,
 				speed = speed,
 				volume = volume,
-				pitch = pitch
+				pitch = pitch,
+				engine = resolvedEngine,
+				profiles_path = GetVoiceProfilesPath(),
+				api_keys = string.Join("\n", LoadGeminiApiKeys()),
+				play_preview = playPreview,
+				block_playback = playPreview
 			});
 			tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, contents, Encoding.UTF8);
 			(string fileName, string prefixArguments) = ResolvePythonCommand();
-			if (!await EnsureEdgeTtsCompatibleAsync(fileName, prefixArguments))
+			if (resolvedEngine == "edge" && !await EnsureEdgeTtsCompatibleAsync(fileName, prefixArguments))
 			{
 				Log("Direct Python TTS stopped because Edge TTS 7.3.1 or newer could not be installed.");
 				return false;
@@ -12295,6 +13094,105 @@ del ""%~f0""
 				}
 			};
 
+			// Compact VoxCPM 2 Voice Profile Dropdown on every subtitle row
+			ComboBox voxLineDropdown = new ComboBox
+			{
+				Tag = "VoxCpmLineProfileDropdown",
+				DataContext = voiceSelector.DataContext,
+				Height = Math.Max(28, voiceSelector.ActualHeight),
+				MinWidth = 108,
+				MaxWidth = 138,
+				Margin = new Thickness(5, 0, 0, 0),
+				FontSize = 11,
+				Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+				Foreground = new SolidColorBrush(Color.FromRgb(233, 213, 255)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+				BorderThickness = new Thickness(1),
+				VerticalContentAlignment = VerticalAlignment.Center,
+				ToolTip = "Assign VoxCPM 2 Character Voice Profile (or Edge-TTS) for this dialogue line"
+			};
+			PopulateVoxCpmDropdown(voxLineDropdown, voiceSelector.DataContext as DialogueLine);
+			voxLineDropdown.SelectionChanged += (sender, args) =>
+			{
+				if (sender is not ComboBox cb || cb.Tag as string != "VoxCpmLineProfileDropdown") return;
+				if (cb.SelectedItem is not ComboBoxItem item) return;
+				if (cb.DataContext is not DialogueLine line || vm.IsBusy) return;
+				string val = item.Tag as string ?? "";
+				if (string.IsNullOrEmpty(val))
+				{
+					// Reset back to Edge-TTS selector choice
+					if (TryGetVoiceProfileChoice(GetComboBoxChoiceText(voiceSelector), out string edgeVoice))
+						line.VoiceProfile = edgeVoice;
+				}
+				else
+				{
+					line.VoiceProfile = val;
+				}
+				InvalidateDialogueVoiceCache(line);
+			};
+
+			// Single-Line Test Button (▶️)
+			Button testLineBtn = new Button
+			{
+				Tag = "DialogueLineTestButton",
+				DataContext = voiceSelector.DataContext,
+				Content = "▶️",
+				Width = 28,
+				Height = Math.Max(28, voiceSelector.ActualHeight),
+				MinWidth = 28,
+				Padding = new Thickness(2),
+				Margin = new Thickness(5, 0, 0, 0),
+				Background = new SolidColorBrush(Color.FromRgb(15, 39, 68)),
+				Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+				BorderBrush = new SolidColorBrush(Color.FromRgb(2, 132, 199)),
+				BorderThickness = new Thickness(1),
+				Cursor = Cursors.Hand,
+				ToolTip = "Test this line with its assigned character voice, PITCH, and VOICE SPEED"
+			};
+			testLineBtn.Click += async (sender, args) =>
+			{
+				if (sender is not Button btn || btn.DataContext is not DialogueLine line) return;
+				string speechText = GetDialogueSpeechText(line);
+				if (string.IsNullOrWhiteSpace(speechText))
+				{
+					vm.ProjectStatusMessage = $"Line #{line.Index} has no Khmer/dialogue text to preview.";
+					return;
+				}
+				btn.IsEnabled = false;
+				btn.Content = "⏳";
+				try
+				{
+					string voice = ResolveDialogueVoice(line);
+					double speed = NormalizeVoiceSpeed(vm.VoiceSpeed);
+					int pitch = line.Pitch;
+					double vol = Math.Max(1.4, line.Volume > 0 ? line.Volume * 1.4 : 1.4);
+					bool useVox = IsVoxCpmEngineSelected() || voice.StartsWith("voxcpm:", StringComparison.OrdinalIgnoreCase);
+
+					string previewDir = Path.Combine(Path.GetTempPath(), "SNA-Dubber", "LinePreview");
+					Directory.CreateDirectory(previewDir);
+					string wavPath = Path.Combine(previewDir, $"line_{line.Index}_{Guid.NewGuid():N}.wav");
+
+					vm.ProjectStatusMessage = $"Generating preview for line #{line.Index} ({voice}, speed {speed:0.00}x, pitch {pitch}Hz)...";
+					bool ok = await RunDirectPythonTtsAsync(
+						speechText, wavPath, voice, speed, vol, pitch,
+						engine: useVox ? "voxcpm" : "edge",
+						playPreview: true);
+
+					vm.ProjectStatusMessage = ok
+						? $"✓ Played preview for line #{line.Index} ({voice})."
+						: $"Could not preview line #{line.Index}. Check Python/FFmpeg or VoxCPM profile.";
+				}
+				catch (Exception ex)
+				{
+					Log($"Line test preview error on line #{line.Index}: {ex.Message}");
+				}
+				finally
+				{
+					btn.Content = "▶️";
+					btn.IsEnabled = true;
+				}
+			};
+
 			// Replace the selector in-place with a horizontal group so the icon sits beside it.
 			StackPanel voiceGroup = new StackPanel
 			{
@@ -12307,6 +13205,8 @@ del ""%~f0""
 			voiceSelector.Margin = new Thickness(0);
 			voiceGroup.Children.Add(rewriteButton);
 			voiceGroup.Children.Add(voiceSelector);
+			voiceGroup.Children.Add(voxLineDropdown);
+			voiceGroup.Children.Add(testLineBtn);
 			Grid.SetRow(voiceGroup, Grid.GetRow(voiceSelector));
 			Grid.SetColumn(voiceGroup, Grid.GetColumn(voiceSelector));
 			Grid.SetRowSpan(voiceGroup, Grid.GetRowSpan(voiceSelector));
@@ -12314,10 +13214,165 @@ del ""%~f0""
 			DockPanel.SetDock(voiceGroup, DockPanel.GetDock(voiceSelector));
 			parent.Children.RemoveAt(childIndex);
 			parent.Children.Insert(childIndex, voiceGroup);
+
+			Window ownerWin = Window.GetWindow(container);
+			if (ownerWin != null)
+				EnsureSpeakerBulkAssignBar(ownerWin, vm);
 		}
 		catch (Exception ex)
 		{
 			Log("WireDialogueAiRewriteButton error: " + ex.Message);
+		}
+	}
+
+	private static void PopulateVoxCpmDropdown(ComboBox cb, DialogueLine line)
+	{
+		if (cb == null) return;
+		var profiles = LoadVoiceProfiles();
+		cb.Items.Clear();
+		cb.Items.Add(new ComboBoxItem { Content = "Edge-TTS (Auto)", Tag = "" });
+		int selectIdx = 0;
+		string currentVp = (line?.VoiceProfile ?? "").Trim();
+		for (int i = 0; i < profiles.Count; i++)
+		{
+			string tag = "voxcpm:" + profiles[i].name;
+			cb.Items.Add(new ComboBoxItem { Content = "🎙️ " + profiles[i].name, Tag = tag });
+			if (string.Equals(currentVp, tag, StringComparison.OrdinalIgnoreCase) ||
+				string.Equals(currentVp, profiles[i].name, StringComparison.OrdinalIgnoreCase))
+			{
+				selectIdx = i + 1;
+			}
+		}
+		cb.SelectedIndex = selectIdx;
+	}
+
+	private static void RefreshAllDialogueVoiceDropdowns(Window window, MainViewModel vm)
+	{
+		if (window == null) return;
+		window.Dispatcher.BeginInvoke((Action)(() =>
+		{
+			foreach (ComboBox cb in FindAllVisualChildren<ComboBox>((DependencyObject)(object)window)
+				.Where(c => (c.Tag as string) == "VoxCpmLineProfileDropdown"))
+			{
+				PopulateVoxCpmDropdown(cb, cb.DataContext as DialogueLine);
+			}
+			EnsureSpeakerBulkAssignBar(window, vm);
+		}), DispatcherPriority.Background);
+	}
+
+	private static void EnsureSpeakerBulkAssignBar(Window window, MainViewModel vm)
+	{
+		try
+		{
+			if (window == null || vm?.DialogueLines == null) return;
+			var speakers = vm.DialogueLines
+				.Select(l => (l.Speaker ?? "").Trim())
+				.Where(s => !string.IsNullOrWhiteSpace(s))
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToList();
+
+			Border dialogueBox = FindAllVisualChildren<Border>((DependencyObject)(object)window)
+				.FirstOrDefault(b => FindVisualChild<TextBlock>((DependencyObject)(object)b, tb => tb.Text != null && tb.Text.Trim() == "DIALOGUE") != null);
+			if (dialogueBox == null) return;
+
+			Border existingBar = FindVisualChild<Border>((DependencyObject)(object)dialogueBox, b => (b.Tag as string) == "SpeakerBulkAssignBar");
+			if (speakers.Count <= 1)
+			{
+				if (existingBar != null) existingBar.Visibility = Visibility.Collapsed;
+				return;
+			}
+
+			if (existingBar == null)
+			{
+				Panel hostPanel = FindVisualChild<TextBlock>((DependencyObject)(object)dialogueBox, tb => tb.Text != null && tb.Text.Trim() == "DIALOGUE")?.Parent as Panel;
+				if (hostPanel?.Parent is Panel outerPanel)
+					hostPanel = outerPanel;
+				if (hostPanel == null) return;
+
+				Border bar = new Border
+				{
+					Tag = "SpeakerBulkAssignBar",
+					Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)),
+					BorderBrush = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+					BorderThickness = new Thickness(1),
+					CornerRadius = new CornerRadius(8),
+					Padding = new Thickness(8, 5, 8, 5),
+					Margin = new Thickness(4, 4, 4, 6)
+				};
+				StackPanel row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+				row.Children.Add(new TextBlock
+				{
+					Text = "🎭 Bulk Assign:",
+					FontSize = 11,
+					FontWeight = FontWeights.Bold,
+					Foreground = new SolidColorBrush(Color.FromRgb(216, 180, 254)),
+					VerticalAlignment = VerticalAlignment.Center,
+					Margin = new Thickness(0, 0, 6, 0)
+				});
+				ComboBox cbSpeaker = new ComboBox { Tag = "BulkSpeakerSelect", MinWidth = 100, Height = 26, Margin = new Thickness(0, 0, 6, 0), FontSize = 11 };
+				ComboBox cbVoice = new ComboBox { Tag = "BulkVoiceSelect", MinWidth = 130, Height = 26, Margin = new Thickness(0, 0, 6, 0), FontSize = 11 };
+				Button btnApply = new Button
+				{
+					Content = "Apply to Speaker",
+					Height = 26,
+					Padding = new Thickness(10, 2, 10, 2),
+					Background = new SolidColorBrush(Color.FromRgb(126, 34, 206)),
+					Foreground = Brushes.White,
+					BorderThickness = new Thickness(0),
+					FontSize = 11,
+					FontWeight = FontWeights.SemiBold,
+					Cursor = Cursors.Hand
+				};
+				btnApply.Click += (s, e) =>
+				{
+					string targetSpeaker = cbSpeaker.SelectedItem?.ToString() ?? "";
+					string targetVoice = (cbVoice.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+					if (string.IsNullOrWhiteSpace(targetSpeaker) || string.IsNullOrWhiteSpace(targetVoice)) return;
+					int count = 0;
+					foreach (var dl in vm.DialogueLines)
+					{
+						if (string.Equals((dl.Speaker ?? "").Trim(), targetSpeaker, StringComparison.OrdinalIgnoreCase))
+						{
+							dl.VoiceProfile = targetVoice;
+							InvalidateDialogueVoiceCache(dl);
+							count++;
+						}
+					}
+					RefreshAllDialogueVoiceDropdowns(window, vm);
+					vm.ProjectStatusMessage = $"Assigned '{targetVoice}' to {count} line(s) for {targetSpeaker}.";
+				};
+				row.Children.Add(cbSpeaker);
+				row.Children.Add(cbVoice);
+				row.Children.Add(btnApply);
+				bar.Child = row;
+				hostPanel.Children.Insert(Math.Min(1, hostPanel.Children.Count), bar);
+				existingBar = bar;
+			}
+
+			existingBar.Visibility = Visibility.Visible;
+			ComboBox spkCombo = FindVisualChild<ComboBox>((DependencyObject)(object)existingBar, c => (c.Tag as string) == "BulkSpeakerSelect");
+			ComboBox voiceCombo = FindVisualChild<ComboBox>((DependencyObject)(object)existingBar, c => (c.Tag as string) == "BulkVoiceSelect");
+			if (spkCombo != null)
+			{
+				spkCombo.Items.Clear();
+				foreach (var sp in speakers) spkCombo.Items.Add(sp);
+				if (spkCombo.Items.Count > 0) spkCombo.SelectedIndex = 0;
+			}
+			if (voiceCombo != null)
+			{
+				voiceCombo.Items.Clear();
+				voiceCombo.Items.Add(new ComboBoxItem { Content = "🌐 Piset (Male)", Tag = "piset" });
+				voiceCombo.Items.Add(new ComboBoxItem { Content = "🌐 Srey Mom (Female)", Tag = "sreymom" });
+				foreach (var prof in LoadVoiceProfiles())
+				{
+					voiceCombo.Items.Add(new ComboBoxItem { Content = "🎙️ " + prof.name, Tag = "voxcpm:" + prof.name });
+				}
+				if (voiceCombo.Items.Count > 0) voiceCombo.SelectedIndex = 0;
+			}
+		}
+		catch (Exception ex)
+		{
+			Log("EnsureSpeakerBulkAssignBar error: " + ex.Message);
 		}
 	}
 

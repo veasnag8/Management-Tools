@@ -26,6 +26,7 @@ if os.path.exists(tools_dir) and tools_dir not in os.environ.get("PATH", ""):
 from transcriber import transcribe_video
 from translator import translate_dialogue_batch, regenerate_single_line
 from dubbing_tts import synthesize_sentence, synthesize_batch
+from voxcpm_tts import synthesize_voxcpm_sentence, play_preview_async
 from audio_separator import separate_audio_tracks
 from social_metadata import generate_social_copy
 
@@ -157,14 +158,61 @@ def main():
             volume = float(payload_data.get("volume", 1.0))
             pitch = int(payload_data.get("pitch", 0))
             max_dur = int(payload_data.get("max_duration_ms", 0) or 0)
-            res = synthesize_sentence(text, output_path, voice_id, speed, volume, pitch, max_dur)
+            engine = payload_data.get("engine", "edge")
+            ref_audio_path = payload_data.get("ref_audio_path", "")
+            ref_transcript = payload_data.get("ref_transcript", "")
+            api_keys = payload_data.get("api_keys") or payload_data.get("api_key", "")
+            profiles_path = payload_data.get("profiles_path")
+            res = synthesize_sentence(
+                text, output_path, voice_id, speed, volume, pitch, max_dur,
+                engine=engine,
+                ref_audio_path=ref_audio_path,
+                ref_transcript=ref_transcript,
+                api_keys=api_keys,
+                profiles_path=profiles_path,
+            )
+            if res.get("success") and payload_data.get("play_preview"):
+                play_preview_async(output_path, block=bool(payload_data.get("block_playback", False)))
             response = {"success": res.get("success", False), "action": "tts_single", "data": res}
+
+        elif action == "voxcpm_preview":
+            text = payload_data.get("text", "")
+            output_path = payload_data.get("output_path", "")
+            voice_id = payload_data.get("voice_id", "")
+            ref_audio_path = payload_data.get("ref_audio_path", "")
+            ref_transcript = payload_data.get("ref_transcript", "")
+            speed = float(payload_data.get("speed", 1.0))
+            volume = float(payload_data.get("volume", 1.0))
+            pitch = int(payload_data.get("pitch", 0))
+            api_keys = payload_data.get("api_keys") or payload_data.get("api_key", "")
+            profiles_path = payload_data.get("profiles_path")
+            res = synthesize_voxcpm_sentence(
+                text=text,
+                output_path=output_path,
+                voice_id=voice_id,
+                ref_audio_path=ref_audio_path,
+                ref_transcript=ref_transcript,
+                speed=speed,
+                volume=volume,
+                pitch_hz=pitch,
+                api_keys=api_keys,
+                profiles_path=profiles_path,
+            )
+            if res.get("success") and payload_data.get("play_preview", True):
+                play_preview_async(output_path, block=bool(payload_data.get("block_playback", False)))
+            response = {"success": res.get("success", False), "action": "voxcpm_preview", "data": res}
 
         elif action == "tts_batch":
             dialogue = payload_data.get("dialogue", [])
             output_dir = payload_data.get("output_dir", "")
             default_voice = payload_data.get("default_voice", "piset")
-            res = synthesize_batch(dialogue, output_dir, default_voice)
+            engine = payload_data.get("engine", "edge")
+            api_keys = payload_data.get("api_keys") or payload_data.get("api_key", "")
+            profiles_path = payload_data.get("profiles_path")
+            res = synthesize_batch(
+                dialogue, output_dir, default_voice,
+                engine=engine, api_keys=api_keys, profiles_path=profiles_path
+            )
             response = {"success": True, "action": "tts_batch", "results": res}
 
         elif action == "separate_audio":

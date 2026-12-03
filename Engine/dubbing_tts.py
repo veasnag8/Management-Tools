@@ -136,14 +136,16 @@ def auto_fit_duration(file_path: str, max_duration_ms: int) -> bool:
         tempo_filters.append("atempo=2.0")
         tempo /= 2.0
     tempo_filters.append(f"atempo={tempo:.3f}")
-    temp_fitted = file_path + ".fit.mp3"
+    temp_fitted = file_path + ".fit" + (os.path.splitext(file_path)[1] or ".mp3")
+    ext = os.path.splitext(file_path)[1].lower()
+    codec_args = ["-c:a", "pcm_s16le"] if ext == ".wav" else ["-c:a", "libmp3lame", "-b:a", "192k"]
     try:
         if os.path.exists(temp_fitted):
             os.remove(temp_fitted)
         cmd = [
             "ffmpeg", "-y", "-i", file_path,
             "-filter:a", ",".join(tempo_filters),
-            "-c:a", "libmp3lame", "-b:a", "192k",
+            *codec_args,
             temp_fitted
         ]
         res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8)
@@ -169,10 +171,16 @@ def synthesize_sentence(
     speed: float = 1.0,
     volume: float = 1.0,
     pitch_hz: int = 0,
-    max_duration_ms: int = 0
+    max_duration_ms: int = 0,
+    engine: str = "edge",
+    ref_audio_path: str = "",
+    ref_transcript: str = "",
+    api_keys: Any = "",
+    profiles_path: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Synthesizes a single Khmer sentence with automatic volume boost and duration fitting.
+    Supports both Microsoft Edge-TTS Neural ('edge') and VoxCPM 2 Voice Cloning ('voxcpm').
     speed: 0.5 to 2.0 (1.0 is normal).
     volume: 0.0 to 2.0 (1.0 is normal).
     pitch_hz: -50 to +50 Hz.
@@ -181,6 +189,27 @@ def synthesize_sentence(
     clean_text = (text or "").strip()
     if not clean_text:
         return {"success": False, "error": "Empty text"}
+
+    use_voxcpm = (
+        (engine or "").strip().lower() in ("voxcpm", "voxcpm2", "voxcpm-2")
+        or (voice_id or "").strip().lower().startswith("voxcpm:")
+        or bool(ref_audio_path)
+    )
+    if use_voxcpm:
+        from voxcpm_tts import synthesize_voxcpm_sentence
+        return synthesize_voxcpm_sentence(
+            text=clean_text,
+            output_path=output_path,
+            voice_id=voice_id,
+            ref_audio_path=ref_audio_path,
+            ref_transcript=ref_transcript,
+            speed=speed,
+            volume=volume,
+            pitch_hz=pitch_hz,
+            max_duration_ms=max_duration_ms,
+            api_keys=api_keys,
+            profiles_path=profiles_path,
+        )
 
     voice_tag = resolve_voice(voice_id)
     is_female = "sreymom" in voice_tag.lower() or "female" in voice_tag.lower()
@@ -261,7 +290,10 @@ def synthesize_sentence(
 def synthesize_batch(
     dialogue_lines: List[Dict[str, Any]],
     output_dir: str,
-    default_voice: str = "piset"
+    default_voice: str = "piset",
+    engine: str = "edge",
+    api_keys: Any = "",
+    profiles_path: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Synthesizes all approved Khmer dialogue lines in a project."""
     os.makedirs(output_dir, exist_ok=True)
@@ -271,6 +303,7 @@ def synthesize_batch(
         line_id = line.get("id") or f"line_{idx+1}"
         text = line.get("corrected_khmer") or line.get("khmer_text") or ""
         voice = line.get("voice_profile") or default_voice
+        line_engine = line.get("engine") or engine
         speed = float(line.get("speed", 1.0))
         volume = float(line.get("volume", 1.0))
         pitch = int(line.get("pitch", 0))
@@ -293,7 +326,10 @@ def synthesize_batch(
             speed=speed,
             volume=volume,
             pitch_hz=pitch,
-            max_duration_ms=max_dur
+            max_duration_ms=max_dur,
+            engine=line_engine,
+            api_keys=api_keys,
+            profiles_path=profiles_path,
         )
         res["id"] = line_id
         res["start_ms"] = start_ms
