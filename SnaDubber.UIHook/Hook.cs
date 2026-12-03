@@ -207,7 +207,7 @@ public static class Hook
 	private static bool _isSocialPresetHooked = false;
 	private static bool _isTranscribeTopHooked = false;
 
-	public const string APP_VERSION = "2.4.2";
+	public const string APP_VERSION = "2.4.3";
 
 	private static string GetAppVersion()
 	{
@@ -3541,7 +3541,7 @@ public static class Hook
 			tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, payloadJson, Encoding.UTF8);
 
-			(string pyExe, string pyArgs) = ResolvePythonCommand();
+			(string pyExe, string pyArgs) = ResolveMmsPythonCommand();
 			return await Task.Run(() =>
 			{
 				ProcessStartInfo psi = new ProcessStartInfo
@@ -8675,7 +8675,9 @@ del ""%~f0""
 			});
 			tempJson = Path.GetTempFileName();
 			File.WriteAllText(tempJson, contents, Encoding.UTF8);
-			(string fileName, string prefixArguments) = ResolvePythonCommand();
+			(string fileName, string prefixArguments) = (resolvedEngine == "mms" || resolvedEngine == "voxcpm2")
+				? ResolveMmsPythonCommand()
+				: ResolvePythonCommand();
 			if (resolvedEngine == "edge" && !await EnsureEdgeTtsCompatibleAsync(fileName, prefixArguments))
 			{
 				Log("Direct Python TTS stopped because Edge TTS 7.3.1 or newer could not be installed.");
@@ -8732,6 +8734,87 @@ del ""%~f0""
 	}
 
 	private static readonly object _pythonResolveLock = new object();
+	private static bool _mmsPythonResolved = false;
+	private static (string executable, string prefixArguments) _cachedMmsPythonCommand = ("python", string.Empty);
+
+	private static bool HasTorchTransformers(string exe, string prefixArgs)
+	{
+		try
+		{
+			if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return false;
+			using Process p = Process.Start(new ProcessStartInfo
+			{
+				FileName = exe,
+				Arguments = $"{prefixArgs}-c \"import torch, transformers\"",
+				UseShellExecute = false,
+				CreateNoWindow = true,
+				RedirectStandardOutput = true,
+				RedirectStandardError = true
+			});
+			if (p == null) return false;
+			p.WaitForExit(5000);
+			return p.ExitCode == 0;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static (string executable, string prefixArguments) ResolveMmsPythonCommand()
+	{
+		lock (_pythonResolveLock)
+		{
+			if (_mmsPythonResolved) return _cachedMmsPythonCommand;
+
+			string[] envCandidates = new[]
+			{
+				Environment.GetEnvironmentVariable("SNA_MMS_PYTHON"),
+				Environment.GetEnvironmentVariable("SNA_PYTHON"),
+				Environment.GetEnvironmentVariable("PYTHON")
+			};
+			foreach (string cand in envCandidates)
+			{
+				if (!string.IsNullOrWhiteSpace(cand) && File.Exists(cand) && HasTorchTransformers(cand, string.Empty))
+				{
+					_cachedMmsPythonCommand = (cand, string.Empty);
+					_mmsPythonResolved = true;
+					return _cachedMmsPythonCommand;
+				}
+			}
+
+			string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+			string[] venvCandidates = new[]
+			{
+				Path.Combine(baseDir, ".venv", "Scripts", "python.exe"),
+				Path.Combine(baseDir, "venv", "Scripts", "python.exe"),
+				Path.Combine(baseDir, "..", ".venv", "Scripts", "python.exe"),
+				@"D:\Project\Dubber Website\voxcpm2-server\.venv\Scripts\python.exe",
+				@"D:\Project\VoxCPM\.venv\Scripts\python.exe"
+			};
+			foreach (string cand in venvCandidates)
+			{
+				try
+				{
+					string full = Path.GetFullPath(cand);
+					if (File.Exists(full) && HasTorchTransformers(full, string.Empty))
+					{
+						_cachedMmsPythonCommand = (full, string.Empty);
+						_mmsPythonResolved = true;
+						Log($"Resolved MMS/VoxCPM2 Python environment: {full}");
+						return _cachedMmsPythonCommand;
+					}
+				}
+				catch { }
+			}
+
+			var fallback = ResolvePythonCommand();
+			_cachedMmsPythonCommand = fallback;
+			_mmsPythonResolved = true;
+			return fallback;
+		}
+	}
+
 	private static bool _pythonCommandResolved = false;
 	private static (string executable, string prefixArguments) _cachedPythonCommand = ("python", string.Empty);
 

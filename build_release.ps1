@@ -132,7 +132,7 @@ try {
     }
     $installerHash = (Get-FileHash $installerPath -Algorithm SHA256).Hash.ToLowerInvariant()
 
-    $manifest = Get-Content $manifestPath -Raw | ConvertFrom-Json
+    $manifest = Get-Content $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $manifest.latest_version = $appVersion
     if ($manifest.PSObject.Properties['version']) { $manifest.version = $appVersion }
     $manifest.download_url = "https://github.com/veasnag8/Management-Tools/releases/download/v$appVersion/ToolDubber-Setup-v$appVersion.exe"

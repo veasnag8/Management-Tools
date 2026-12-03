@@ -182,10 +182,18 @@ def _ensure_packages(packages: List[str]) -> None:
     """Installs missing Python packages in the active interpreter on first use."""
     try:
         sys.stderr.write(f"Installing missing Python packages: {', '.join(packages)}...\n")
+        env = dict(os.environ)
+        if os.path.exists("D:\\"):
+            tmp_dir = "D:\\_pip_tmp"
+            os.makedirs(tmp_dir, exist_ok=True)
+            env["TEMP"] = tmp_dir
+            env["TMP"] = tmp_dir
+            env["PIP_NO_CACHE_DIR"] = "1"
         subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--quiet", *packages],
+            [sys.executable, "-m", "pip", "install", "--no-cache-dir", "--quiet", *packages],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
+            env=env,
             check=True,
         )
     except Exception as exc:
